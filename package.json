@@ -1,0 +1,33 @@
+{
+  "name": "lifeos",
+  "version": "0.1.0",
+  "description": "Open-source, offline-first Android productivity application built with vanilla web technologies, IndexedDB, and Capacitor.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx serve www -l 3000",
+    "test": "node --test tests/**/*.test.js",
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android"
+  },
+  "keywords": [
+    "android",
+    "capacitor",
+    "indexeddb",
+    "offline-first",
+    "productivity",
+    "open-source"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0"
+  }
+}

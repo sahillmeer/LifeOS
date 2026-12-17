@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="lifeos-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181e2c" />
+      <stop offset="100%" stop-color="#0b0d12" />
+    </linearGradient>
+    <linearGradient id="lifeos-accent" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#98a5ff" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#lifeos-bg)" stroke="#7c8cff" stroke-opacity="0.35" stroke-width="2" />
+  <circle cx="32" cy="32" r="15" stroke="url(#lifeos-accent)" stroke-width="3.5" stroke-opacity="0.35" />
+  <path d="M22 33.5l6.5 6.5L43 24.5" stroke="url(#lifeos-accent)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

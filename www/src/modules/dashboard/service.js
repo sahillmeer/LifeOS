@@ -1,0 +1,194 @@
+/**
+ * LifeOS Dashboard Aggregation Service
+ *
+ * Pure computation layer combining Tasks and Habits data into
+ * daily summaries, checklists, streak highlights, and weekly overviews.
+ */
+
+import {
+  formatFullDate,
+  getGreeting,
+  getRecentDateKeys,
+  getWeekdayFromDateKey,
+  getWeekdayLabel,
+  toLocalDateKey,
+} from '../../shared/utils/date.js';
+import {
+  isTaskCompletedOnDate,
+  isTaskOverdue,
+  queryTasks,
+} from '../tasks/service.js';
+import {
+  calculateHabitStats,
+  groupLogsByHabit,
+  isHabitScheduledOnDate,
+} from '../habits/service.js';
+import {
+  groupMilestonesByGoal,
+  queryGoals,
+} from '../goals/service.js';
+
+/**
+ * Builds a complete Dashboard snapshot from raw IndexedDB records.
+ *
+ * @param {Object} input
+ * @param {import('../tasks/service.js').TaskRecord[]} input.tasks
+ * @param {import('../habits/service.js').HabitRecord[]} input.habits
+ * @param {import('../habits/service.js').HabitLogRecord[]} input.habitLogs
+ * @param {import('../goals/service.js').GoalRecord[]} [input.goals=[]]
+ * @param {import('../goals/service.js').GoalMilestoneRecord[]} [input.goalMilestones=[]]
+ * @param {Date} [input.now=new Date()]
+ */
+export function buildDashboardSnapshot({
+  tasks,
+  habits,
+  habitLogs,
+  goals = [],
+  goalMilestones = [],
+  now = new Date(),
+}) {
+  const todayKey = toLocalDateKey(now);
+  const logsByHabit = groupLogsByHabit(habitLogs);
+  const activeHabits = habits.filter((h) => !h.archived);
+
+  // --- Tasks summary ---
+  const pendingTasks = queryTasks(tasks, { view: 'all', sortBy: 'dueDate', todayKey }).filter(
+    (t) => t.status !== 'done'
+  );
+  const overdueTasks = pendingTasks.filter((t) => isTaskOverdue(t, todayKey));
+  const dueTodayTasks = tasks.filter((t) => t.dueDate === todayKey);
+  const dueTodayDone = dueTodayTasks.filter((t) => t.status === 'done').length;
+  const completedTodayCount = tasks.filter((t) => isTaskCompletedOnDate(t, todayKey)).length;
+
+  // Show overdue + due today pending tasks first; fall back to top pending tasks
+  const urgentPending = pendingTasks.filter((t) => Boolean(t.dueDate) && t.dueDate <= todayKey);
+  const focusTasks = urgentPending.length > 0 ? urgentPending : pendingTasks.slice(0, 4);
+
+  // --- Habits summary ---
+  const habitStatsList = activeHabits.map((habit) => {
+    const logSet = logsByHabit.get(habit.id) ?? new Set();
+    return {
+      habit,
+      stats: calculateHabitStats(habit, logSet, todayKey),
+    };
+  });
+
+  const todayHabits = habitStatsList.filter((item) => item.stats.scheduledToday);
+  const habitsScheduledToday = todayHabits.length;
+  const habitsDoneToday = todayHabits.filter((item) => item.stats.completedToday).length;
+  const habitProgressPct =
+    habitsScheduledToday > 0 ? Math.round((habitsDoneToday / habitsScheduledToday) * 100) : 0;
+
+  const streakHighlights = habitStatsList
+    .filter((item) => item.stats.currentStreak > 0)
+    .sort((a, b) => b.stats.currentStreak - a.stats.currentStreak)
+    .slice(0, 3)
+    .map((item) => ({
+      id: item.habit.id,
+      name: item.habit.name,
+      currentStreak: item.stats.currentStreak,
+      longestStreak: item.stats.longestStreak,
+    }));
+
+  // --- Weekly productivity overview (last 7 local days) ---
+  const recent7 = getRecentDateKeys(7, todayKey);
+  const rawDays = recent7.map((dateKey) => {
+    const tasksCompleted = tasks.filter((t) => isTaskCompletedOnDate(t, dateKey)).length;
+    let habitsCompleted = 0;
+    let habitsScheduled = 0;
+
+    for (const { habit, stats } of habitStatsList) {
+      if (dateKey >= stats.effectiveStart && isHabitScheduledOnDate(habit, dateKey)) {
+        habitsScheduled += 1;
+        if (logsByHabit.get(habit.id)?.has(dateKey)) {
+          habitsCompleted += 1;
+        }
+      }
+    }
+
+    const totalCompletions = tasksCompleted + habitsCompleted;
+    return {
+      dateKey,
+      dayLabel: getWeekdayLabel(getWeekdayFromDateKey(dateKey), 'short'),
+      narrowLabel: getWeekdayLabel(getWeekdayFromDateKey(dateKey), 'narrow'),
+      tasksCompleted,
+      habitsCompleted,
+      habitsScheduled,
+      totalCompletions,
+      isToday: dateKey === todayKey,
+    };
+  });
+
+  const maxWeeklyCompletions = Math.max(
+    1,
+    ...rawDays.map((d) => d.totalCompletions)
+  );
+
+  const weeklyOverview = rawDays.map((d) => ({
+    ...d,
+    barPct: d.totalCompletions === 0
+      ? 6
+      : Math.max(16, Math.round((d.totalCompletions / maxWeeklyCompletions) * 100)),
+  }));
+
+  const weeklyTotalCompletions = weeklyOverview.reduce((sum, d) => sum + d.totalCompletions, 0);
+
+  // --- Goals summary ---
+  const milestonesByGoal = groupMilestonesByGoal(goalMilestones);
+  const activeGoals = queryGoals(goals, milestonesByGoal, {
+    view: 'active',
+    sortBy: 'targetDate',
+    todayKey,
+  });
+  const goalsOverdueCount = activeGoals.filter((g) => g.overdue).length;
+  const averageGoalProgressPct =
+    activeGoals.length > 0
+      ? Math.round(
+          activeGoals.reduce((sum, g) => sum + g.progress.percentage, 0) / activeGoals.length
+        )
+      : 0;
+
+  const topActiveGoals = activeGoals.slice(0, 3).map((item) => ({
+    id: item.goal.id,
+    title: item.goal.title,
+    category: item.goal.category,
+    targetDate: item.goal.targetDate,
+    overdue: item.overdue,
+    percentage: item.progress.percentage,
+    mode: item.progress.mode,
+    completedMilestones: item.progress.completedMilestones,
+    totalMilestones: item.progress.totalMilestones,
+  }));
+
+  return {
+    todayKey,
+    formattedDate: formatFullDate(now),
+    greeting: getGreeting(now),
+    tasks: {
+      total: tasks.length,
+      pendingCount: pendingTasks.length,
+      overdueCount: overdueTasks.length,
+      dueTodayTotal: dueTodayTasks.length,
+      dueTodayDone,
+      completedTodayCount,
+      overdueTasks,
+      focusTasks,
+    },
+    habits: {
+      activeCount: activeHabits.length,
+      scheduledTodayCount: habitsScheduledToday,
+      doneTodayCount: habitsDoneToday,
+      progressPct: habitProgressPct,
+      todayHabits,
+      streakHighlights,
+    },
+    weeklyOverview,
+    weeklyTotalCompletions,
+    goals: {
+      activeCount: activeGoals.length,
+      overdueCount: goalsOverdueCount,
+      averageProgressPct: averageGoalProgressPct,
+      topActiveGoals,
+    },
+  };
+}

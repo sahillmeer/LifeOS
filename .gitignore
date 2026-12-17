@@ -1,0 +1,28 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+coverage/
+
+# Android / Gradle generated build outputs & local config
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+
+# Local secrets, signing keys & IDE/OS files
+*.jks
+*.keystore
+*.p12
+key.properties
+google-services.json
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

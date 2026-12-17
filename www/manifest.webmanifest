@@ -1,0 +1,18 @@
+{
+  "name": "LifeOS",
+  "short_name": "LifeOS",
+  "description": "Offline-first personal productivity operating system.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./assets/icons/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
