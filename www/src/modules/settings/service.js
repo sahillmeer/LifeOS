@@ -17,8 +17,8 @@ export const ACCENT_PALETTES = Object.freeze([
   {
     id: 'indigo',
     label: 'Indigo',
-    dark: { primary: '#7c8cff', strong: '#98a5ff', soft: 'rgba(124, 140, 255, 0.16)', shadow: 'rgba(124, 140, 255, 0.32)' },
-    light: { primary: '#4f5fe8', strong: '#4353db', soft: 'rgba(79, 95, 232, 0.12)', shadow: 'rgba(79, 95, 232, 0.28)' },
+    dark: { primary: '#8b5cf6', strong: '#a78bfa', soft: 'rgba(139, 92, 246, 0.20)', border: 'rgba(139, 92, 246, 0.42)', shadow: 'rgba(99, 102, 241, 0.36)' },
+    light: { primary: '#7c3aed', strong: '#6d28d9', soft: 'rgba(124, 58, 237, 0.13)', border: 'rgba(124, 58, 237, 0.32)', shadow: 'rgba(79, 70, 229, 0.28)' },
   },
   {
     id: 'emerald',
@@ -146,11 +146,13 @@ export async function applyPreferencesToDocument(prefs) {
   root.style.setProperty('--accent-primary', tone.primary);
   root.style.setProperty('--accent-primary-strong', tone.strong);
   root.style.setProperty('--accent-primary-soft', tone.soft);
+  root.style.setProperty('--accent-primary-border', tone.border ?? tone.shadow);
+  root.style.setProperty('--accent-primary-shadow', tone.shadow);
   root.style.setProperty('--border-focus', tone.strong);
-  root.style.setProperty('--shadow-fab', `0 8px 24px ${tone.shadow}`);
+  root.style.setProperty('--shadow-fab', `0 8px 20px rgba(0, 0, 0, 0.34), 0 2px 8px ${tone.soft}`);
 
   const surfaceColor =
-    resolveTopBarSurfaceColor(document) ?? (effectiveTheme === 'light' ? '#fefeff' : '#0f121b');
+    resolveTopBarSurfaceColor(document) ?? (effectiveTheme === 'light' ? '#f5f3ee' : '#0a0b10');
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {

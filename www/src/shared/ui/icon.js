@@ -171,6 +171,13 @@ const ICON_PATHS = {
   ],
 };
 
+/** @type {Record<string, string[]>} */
+const FILLED_ICON_PATHS = {
+  telegram: [
+    'M21.94 4.28a1.1 1.1 0 0 0-1.15-.15L2.77 11.42a1.02 1.02 0 0 0 .06 1.91l4.46 1.49 1.66 5.15a.92.92 0 0 0 1.54.36l2.58-2.55 4.65 3.44a1.08 1.08 0 0 0 1.69-.64L22.28 5.38a1.1 1.1 0 0 0-.34-1.1zM9.26 14.37l8.22-5.13c.21-.13.42.16.25.33l-6.64 6.2-.26 2.94-1.57-4.34z',
+  ],
+};
+
 /**
  * Renders an accessible decorative SVG icon element.
  * @param {string} name
@@ -182,12 +189,24 @@ export function createIcon(name, size = 22) {
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+
+  if (Object.prototype.hasOwnProperty.call(FILLED_ICON_PATHS, name)) {
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('stroke', 'none');
+    for (const d of FILLED_ICON_PATHS[name]) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
 
   const paths = ICON_PATHS[name] ?? ICON_PATHS.sparkles ?? ICON_PATHS.home;
   for (const d of paths) {

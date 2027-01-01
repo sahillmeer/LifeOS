@@ -17,7 +17,10 @@ android/.cxx/
 *.jks
 *.keystore
 *.p12
+*.pfx
+*.pem
 key.properties
+keystore.properties
 google-services.json
 .idea/
 *.iml

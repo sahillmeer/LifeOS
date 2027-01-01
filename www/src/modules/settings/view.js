@@ -116,17 +116,31 @@ export async function mountSettingsView(container, { pushBackInterceptor, onEven
           createEl('span', { className: 't-body', text: label }),
           createEl('span', { className: 't-micro', text: hint }),
         ]),
-        createEl('button', {
-          type: 'button',
-          className: `chip ${checked ? 'is-active' : ''}`,
-          'aria-pressed': checked ? 'true' : 'false',
-          text: checked ? 'On' : 'Off',
-          onClick: onToggle,
-        }),
+        createEl(
+          'button',
+          {
+            type: 'button',
+            className: 'toggle-switch',
+            role: 'switch',
+            'aria-checked': checked ? 'true' : 'false',
+            'aria-label': label,
+            onClick: onToggle,
+          },
+          [
+            createEl('span', { className: 'toggle-switch__track', 'aria-hidden': 'true' }, [
+              createEl('span', { className: 'toggle-switch__thumb' }),
+            ]),
+          ]
+        ),
       ]);
 
-    const appearanceCard = createEl('section', { className: 'card stack-md' }, [
-      createEl('h2', { className: 't-heading', text: 'Appearance' }),
+    const appearanceCard = createEl('section', { className: 'card card--settings-appearance stack-md' }, [
+      createEl('div', { className: 'mod-card-head__left' }, [
+        createEl('span', { className: 'mod-icon-box mod-icon-box--primary', 'aria-hidden': 'true' }, [
+          createIcon('sun', 17),
+        ]),
+        createEl('h2', { className: 'mod-card-head__title', text: 'Appearance' }),
+      ]),
       createEl('div', { className: 'field' }, [
         createEl('span', { className: 'field__label', text: 'Theme' }),
         themeChips,
@@ -258,8 +272,13 @@ export async function mountSettingsView(container, { pushBackInterceptor, onEven
       }
     });
 
-    const personalCard = createEl('section', { className: 'card stack-md' }, [
-      createEl('h2', { className: 't-heading', text: 'Personalisation' }),
+    const personalCard = createEl('section', { className: 'card card--settings-personal stack-md' }, [
+      createEl('div', { className: 'mod-card-head__left' }, [
+        createEl('span', { className: 'mod-icon-box mod-icon-box--task', 'aria-hidden': 'true' }, [
+          createIcon('sliders', 17),
+        ]),
+        createEl('h2', { className: 'mod-card-head__title', text: 'Personalisation' }),
+      ]),
       createEl('div', { className: 'field' }, [
         createEl('span', { className: 'field__label', text: 'Default Landing Screen' }),
         landingSelect,
@@ -377,13 +396,18 @@ export async function mountSettingsView(container, { pushBackInterceptor, onEven
       }
     });
 
-    const dataCard = createEl('section', { className: 'card stack-md' }, [
+    const dataCard = createEl('section', { className: 'card card--settings-data stack-md' }, [
       createEl('div', { className: 'row-between' }, [
-        createEl('h2', { className: 't-heading', text: 'Data Management' }),
+        createEl('div', { className: 'mod-card-head__left' }, [
+          createEl('span', { className: 'mod-icon-box mod-icon-box--habit', 'aria-hidden': 'true' }, [
+            createIcon('shield', 17),
+          ]),
+          createEl('h2', { className: 'mod-card-head__title', text: 'Data Management' }),
+        ]),
         createEl('span', { className: 'badge badge--success', text: formatCount(totalRecords, 'record') }),
       ]),
       createEl('span', { className: 't-caption', text: `Storage: ${storageEstimateText}` }),
-      createEl('div', { className: 'card stack-xs', style: 'padding: 12px;' }, storeSummaryRows),
+      createEl('div', { className: 'card card--nested stack-xs', style: 'padding: 12px;' }, storeSummaryRows),
       createEl('div', { className: 'stack-sm' }, [
         createBackupExportButton({
           db,
@@ -428,8 +452,13 @@ export async function mountSettingsView(container, { pushBackInterceptor, onEven
     // =======================================================================
     // D. APP INFORMATION
     // =======================================================================
-    const aboutCard = createEl('section', { className: 'card stack-sm' }, [
-      createEl('h2', { className: 't-heading', text: 'About LifeOS' }),
+    const aboutCard = createEl('section', { className: 'card card--settings-about stack-sm' }, [
+      createEl('div', { className: 'mod-card-head__left' }, [
+        createEl('span', { className: 'mod-icon-box mod-icon-box--study', 'aria-hidden': 'true' }, [
+          createIcon('database', 17),
+        ]),
+        createEl('h2', { className: 'mod-card-head__title', text: 'About LifeOS' }),
+      ]),
       createEl('div', { className: 'row-between' }, [
         createEl('span', { className: 't-caption', text: 'Application' }),
         createEl('span', { className: 't-body t-num', text: `LifeOS v${APP_VERSION}` }),
@@ -464,6 +493,8 @@ export async function mountSettingsView(container, { pushBackInterceptor, onEven
     onEvent('habits:changed', render),
     onEvent('study:changed', render),
     onEvent('goals:changed', render),
+    onEvent('goalLinks:changed', render),
+    onEvent('dailyPlan:changed', render),
     onEvent('notes:changed', render),
   ];
 

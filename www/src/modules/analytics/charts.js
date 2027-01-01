@@ -45,7 +45,7 @@ export function createSvgBarChart({
     style: 'width: 100%; height: auto; overflow: visible;',
   });
 
-  // Subtle horizontal baseline & mid-gridline
+  // Subtle horizontal baseline & dashed mid/top gridlines
   for (const frac of [0, 0.5, 1]) {
     const y = padTop + chartHeight * (1 - frac);
     svg.append(
@@ -56,6 +56,7 @@ export function createSvgBarChart({
         y2: y,
         stroke: 'var(--border-subtle)',
         'stroke-width': 1,
+        'stroke-dasharray': frac === 0 ? 'none' : '3 4',
       })
     );
   }
@@ -63,38 +64,43 @@ export function createSvgBarChart({
   const count = Math.max(1, buckets.length);
   const maxVal = Math.max(1, ...buckets.map((b) => b.value));
   const slotWidth = (width - 8) / count;
-  const barWidth = Math.min(26, Math.max(12, slotWidth * 0.56));
+  const barWidth = Math.min(28, Math.max(14, slotWidth * 0.54));
 
   buckets.forEach((bucket, index) => {
     const cx = 4 + slotWidth * index + slotWidth / 2;
     const x = cx - barWidth / 2;
-    const barH = bucket.value > 0 ? Math.max(6, (bucket.value / maxVal) * chartHeight) : 3;
+    const barH = bucket.value > 0 ? Math.max(7, (bucket.value / maxVal) * chartHeight) : 3;
     const y = padTop + chartHeight - barH;
     const fill = bucket.value === 0
       ? 'var(--bg-surface-interactive)'
       : bucket.isCurrent
         ? currentColor
         : accentColor;
+    const fillOpacity = bucket.value === 0 ? 0.72 : bucket.isCurrent ? 1 : 0.72;
 
-    svg.append(
-      svgEl('rect', {
-        x,
-        y,
-        width: barWidth,
-        height: barH,
-        rx: 5,
-        fill,
-      })
-    );
+    const bar = svgEl('rect', {
+      x,
+      y,
+      width: barWidth,
+      height: barH,
+      rx: Math.min(6, barWidth / 2),
+      fill,
+      'fill-opacity': fillOpacity,
+      class: bucket.value > 0 ? 'insight-bar' : '',
+      style: bucket.value > 0
+        ? `animation-delay: ${Math.min(index * 30, 180)}ms;`
+        : '',
+    });
+    svg.append(bar);
 
     if (bucket.value > 0) {
       const valText = svgEl('text', {
         x: cx,
-        y: y - 5,
+        y: y - 6,
         'text-anchor': 'middle',
-        fill: 'var(--text-secondary)',
+        fill: bucket.isCurrent ? 'var(--text-primary)' : 'var(--text-secondary)',
         'font-size': 10,
-        'font-weight': 600,
+        'font-weight': bucket.isCurrent ? 700 : 600,
       });
       valText.textContent = `${bucket.value}${unitSuffix}`;
       svg.append(valText);
@@ -126,11 +132,13 @@ export function createSvgBarChart({
  * @returns {SVGSVGElement}
  */
 export function createSvgDonutChart({ segments, centerLabel, centerSublabel, ariaLabel }) {
-  const size = 120;
-  const strokeWidth = 14;
+  const size = 124;
+  const strokeWidth = 12;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
-  const total = segments.reduce((sum, s) => sum + Math.max(0, s.value), 0);
+  const positiveSegments = segments.filter((s) => s.value > 0);
+  const total = positiveSegments.reduce((sum, s) => sum + s.value, 0);
+  const gap = positiveSegments.length > 1 ? 2.5 : 0;
 
   const svg = svgEl('svg', {
     viewBox: `0 0 ${size} ${size}`,
@@ -138,6 +146,7 @@ export function createSvgDonutChart({ segments, centerLabel, centerSublabel, ari
     height: size,
     role: 'img',
     'aria-label': ariaLabel,
+    style: 'flex-shrink: 0;',
   });
 
   svg.append(
@@ -153,9 +162,9 @@ export function createSvgDonutChart({ segments, centerLabel, centerSublabel, ari
 
   if (total > 0) {
     let offset = 0;
-    for (const seg of segments) {
-      if (seg.value <= 0) continue;
-      const segLen = (seg.value / total) * circumference;
+    for (const seg of positiveSegments) {
+      const rawLen = (seg.value / total) * circumference;
+      const segLen = Math.max(2, rawLen - gap);
       svg.append(
         svgEl('circle', {
           cx: size / 2,
@@ -164,12 +173,14 @@ export function createSvgDonutChart({ segments, centerLabel, centerSublabel, ari
           fill: 'none',
           stroke: seg.color,
           'stroke-width': strokeWidth,
+          'stroke-linecap': positiveSegments.length === 1 ? 'round' : 'butt',
           'stroke-dasharray': `${segLen} ${circumference - segLen}`,
           'stroke-dashoffset': -offset,
           transform: `rotate(-90 ${size / 2} ${size / 2})`,
+          class: 'insight-donut-seg',
         })
       );
-      offset += segLen;
+      offset += rawLen;
     }
   }
 
@@ -180,19 +191,96 @@ export function createSvgDonutChart({ segments, centerLabel, centerSublabel, ari
     fill: 'var(--text-primary)',
     'font-size': 16,
     'font-weight': 700,
+    style: 'font-variant-numeric: tabular-nums;',
   });
   mainText.textContent = centerLabel;
   svg.append(mainText);
 
   const subText = svgEl('text', {
     x: size / 2,
-    y: size / 2 + 14,
+    y: size / 2 + 13,
     'text-anchor': 'middle',
     fill: 'var(--text-muted)',
-    'font-size': 10,
+    'font-size': 9.5,
   });
   subText.textContent = centerSublabel;
   svg.append(subText);
+
+  return svg;
+}
+
+/**
+ * Renders a compact circular progress ring for single KPI metrics.
+ * Displays `—` when `percent` is `null` so missing denominators never show as 0%.
+ *
+ * @param {Object} options
+ * @param {number | null} options.percent
+ * @param {string} [options.color='var(--accent-primary)']
+ * @param {number} [options.size=52]
+ * @param {string} options.ariaLabel
+ * @returns {SVGSVGElement}
+ */
+export function createSvgProgressRing({
+  percent,
+  color = 'var(--accent-primary)',
+  size = 52,
+  ariaLabel,
+}) {
+  const strokeWidth = 5;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const hasValue = typeof percent === 'number' && Number.isFinite(percent);
+  const clamped = hasValue ? Math.max(0, Math.min(100, percent)) : 0;
+  const dashLen = (clamped / 100) * circumference;
+
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${size} ${size}`,
+    width: size,
+    height: size,
+    role: 'img',
+    'aria-label': ariaLabel,
+    style: 'flex-shrink: 0;',
+  });
+
+  svg.append(
+    svgEl('circle', {
+      cx: size / 2,
+      cy: size / 2,
+      r: radius,
+      fill: 'none',
+      stroke: 'var(--bg-surface-interactive)',
+      'stroke-width': strokeWidth,
+    })
+  );
+
+  if (hasValue && clamped > 0) {
+    svg.append(
+      svgEl('circle', {
+        cx: size / 2,
+        cy: size / 2,
+        r: radius,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': strokeWidth,
+        'stroke-linecap': 'round',
+        'stroke-dasharray': `${dashLen} ${circumference - dashLen}`,
+        transform: `rotate(-90 ${size / 2} ${size / 2})`,
+        class: 'insight-ring-fill',
+      })
+    );
+  }
+
+  const label = svgEl('text', {
+    x: size / 2,
+    y: size / 2 + 4,
+    'text-anchor': 'middle',
+    fill: hasValue ? 'var(--text-primary)' : 'var(--text-muted)',
+    'font-size': size >= 56 ? 12 : 11,
+    'font-weight': 700,
+    style: 'font-variant-numeric: tabular-nums;',
+  });
+  label.textContent = hasValue ? `${Math.round(clamped)}%` : '—';
+  svg.append(label);
 
   return svg;
 }

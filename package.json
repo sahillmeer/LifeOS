@@ -1,6 +1,6 @@
 {
   "name": "lifeos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open-source, offline-first Android productivity application built with vanilla web technologies, IndexedDB, and Capacitor.",
   "private": true,
   "type": "module",

@@ -27,6 +27,7 @@ import {
   groupMilestonesByGoal,
   isGoalOverdue,
 } from '../goals/service.js';
+import { groupLinksByGoal } from '../goals/link-service.js';
 
 export const ANALYTICS_RANGES = Object.freeze(['daily', 'weekly', 'monthly']);
 
@@ -132,6 +133,7 @@ function buildTimeBuckets(range, todayKey, getDayValue, reducer = (vals) => vals
  * @param {{ dailyMinutes?: number, weeklyMinutes?: number }} [data.studyTargets]
  * @param {any[]} [data.goals=[]]
  * @param {any[]} [data.goalMilestones=[]]
+ * @param {any[]} [data.goalLinks=[]]
  * @param {any[]} [data.notes=[]]
  * @param {'daily' | 'weekly' | 'monthly'} [data.range='weekly']
  * @param {string} [data.todayKey=toLocalDateKey()]
@@ -145,6 +147,7 @@ export function computeProductivityAnalytics({
   studyTargets = DEFAULT_STUDY_TARGETS,
   goals = [],
   goalMilestones = [],
+  goalLinks = [],
   notes = [],
   range = 'weekly',
   todayKey = toLocalDateKey(),
@@ -346,13 +349,22 @@ export function computeProductivityAnalytics({
   // 4. GOAL ANALYTICS
   // =========================================================================
   const milestonesByGoal = groupMilestonesByGoal(goalMilestones);
+  const linksByGoal = groupLinksByGoal(goalLinks);
   const activeGoals = goals.filter((g) => g.status === 'active');
   const completedGoals = goals.filter((g) => g.status === 'completed');
   const archivedGoals = goals.filter((g) => g.status === 'archived');
 
   const activeGoalDetails = activeGoals.map((goal) => {
     const ms = milestonesByGoal.get(goal.id) ?? [];
-    const prog = computeGoalProgress(goal, ms);
+    const links = linksByGoal.get(goal.id) ?? [];
+    const prog = computeGoalProgress(goal, ms, {
+      links,
+      tasks,
+      habits,
+      habitLogs,
+      studySessions,
+      todayKey,
+    });
     return {
       id: goal.id,
       title: goal.title,
@@ -360,6 +372,10 @@ export function computeProductivityAnalytics({
       targetDate: goal.targetDate,
       overdue: isGoalOverdue(goal, todayKey),
       percentage: prog.percentage,
+      barPercentage: prog.barPercentage ?? (prog.percentage ?? 0),
+      hasDenominator: prog.hasDenominator ?? prog.percentage !== null,
+      isFiniteGoal: prog.isFiniteGoal ?? true,
+      metricLabel: prog.metricLabel,
       mode: prog.mode,
       completedMilestones: prog.completedMilestones,
       totalMilestones: prog.totalMilestones,
@@ -367,10 +383,11 @@ export function computeProductivityAnalytics({
   });
 
   const overdueGoalsCount = activeGoalDetails.filter((g) => g.overdue).length;
+  const numericGoals = activeGoalDetails.filter((g) => g.percentage !== null);
   const averageGoalProgress =
-    activeGoalDetails.length > 0
+    numericGoals.length > 0
       ? Math.round(
-          activeGoalDetails.reduce((sum, g) => sum + g.percentage, 0) / activeGoalDetails.length
+          numericGoals.reduce((sum, g) => sum + g.percentage, 0) / numericGoals.length
         )
       : null;
 
@@ -394,21 +411,132 @@ export function computeProductivityAnalytics({
       .map((j) => j.date)
   );
 
-  // Combined daily productivity activity trend (tasks completed + habits logged)
+  // Combined daily productivity activity (tasks + habits + study sessions + journal)
   const habitLogsByDay = new Map();
   for (const log of habitLogs) {
     if (log.date) {
       habitLogsByDay.set(log.date, (habitLogsByDay.get(log.date) ?? 0) + 1);
     }
   }
+  const journalByDay = new Map();
+  for (const j of journalEntries) {
+    if (j.date) journalByDay.set(j.date, 1);
+  }
+
+  const getDailyActivityBreakdown = (dateKey) => {
+    const tasksDone = taskCompletedByDay.get(dateKey) ?? 0;
+    const habitsDone = habitLogsByDay.get(dateKey) ?? 0;
+    const studySecs = studySecondsByDay.get(dateKey) ?? 0;
+    const studySess = studySessionsCountByDay.get(dateKey) ?? 0;
+    const journal = journalByDay.get(dateKey) ?? 0;
+    const score = tasksDone + habitsDone + studySess + journal;
+    return {
+      dateKey,
+      dayLabel: getWeekdayLabel(getWeekdayFromDateKey(dateKey), 'short'),
+      narrowLabel: getWeekdayLabel(getWeekdayFromDateKey(dateKey), 'narrow'),
+      tasksDone,
+      habitsDone,
+      studySeconds: studySecs,
+      studySessions: studySess,
+      journalCount: journal,
+      score,
+      isToday: dateKey === todayKey,
+    };
+  };
+
+  const buildActivityHeatmap = (daysCount) => {
+    const keys = getRecentDateKeys(daysCount, todayKey);
+    const entries = keys.map(getDailyActivityBreakdown);
+    const maxScore = Math.max(1, ...entries.map((e) => e.score));
+    return entries.map((e) => {
+      let level = 0;
+      if (e.score > 0) {
+        const ratio = e.score / maxScore;
+        if (ratio >= 0.75) level = 4;
+        else if (ratio >= 0.5) level = 3;
+        else if (ratio >= 0.25) level = 2;
+        else level = 1;
+      }
+      return { ...e, level };
+    });
+  };
+
+  const activityHeatmapWeekly = buildActivityHeatmap(7);
+  const activityHeatmapMonthly = buildActivityHeatmap(30);
+  const activeDaysInRange = rangeDates.filter((dk) => getDailyActivityBreakdown(dk).score > 0).length;
+
   const overviewActivityTrend = buildTimeBuckets(
     window.range,
     todayKey,
     (dateKey) => (taskCompletedByDay.get(dateKey) ?? 0) + (habitLogsByDay.get(dateKey) ?? 0)
   );
 
+  // Previous-period comparison (equal length window strictly before window.startKey)
+  const prevEndKey = addDaysToDateKey(window.startKey, -1);
+  const prevStartKey = addDaysToDateKey(prevEndKey, -(window.daysCount - 1));
+  const prevDates = getRecentDateKeys(window.daysCount, prevEndKey);
+
+  let prevTasksDone = 0;
+  for (const dk of prevDates) prevTasksDone += taskCompletedByDay.get(dk) ?? 0;
+
+  let prevStudySeconds = 0;
+  for (const dk of prevDates) prevStudySeconds += studySecondsByDay.get(dk) ?? 0;
+
+  let prevHabitSched = 0;
+  let prevHabitDone = 0;
+  for (const habit of activeHabits) {
+    const logSet = logsByHabit.get(habit.id) ?? new Set();
+    const stats = calculateHabitStats(habit, logSet, todayKey);
+    for (const dk of prevDates) {
+      if (dk >= stats.effectiveStart && isHabitScheduledOnDate(habit, dk)) {
+        prevHabitSched += 1;
+        if (logSet.has(dk)) prevHabitDone += 1;
+      }
+    }
+  }
+  const prevHabitRate = safePercent(prevHabitDone, prevHabitSched);
+
+  let prevJournalDays = 0;
+  for (const dk of prevDates) prevJournalDays += journalByDay.get(dk) ?? 0;
+
+  const hasPreviousHistory =
+    prevTasksDone > 0 || prevStudySeconds > 0 || prevHabitDone > 0 || prevJournalDays > 0;
+
+  const deltas = {
+    hasPreviousHistory,
+    tasksCompleted: hasPreviousHistory ? tasksCompletedInRange.length - prevTasksDone : null,
+    studySeconds: hasPreviousHistory ? studyRangeSeconds - prevStudySeconds : null,
+    habitRate:
+      habitConsistencyInRange !== null && prevHabitRate !== null
+        ? habitConsistencyInRange - prevHabitRate
+        : null,
+    journalDays: hasPreviousHistory ? journalDatesInRange.size - prevJournalDays : null,
+  };
+
+  // Extra summary highlights
+  const bestStreakHabit = [...habitComparisons].sort(
+    (a, b) => b.currentStreak - a.currentStreak
+  )[0] ?? null;
+  const linkedGoalsCount = activeGoalDetails.filter(
+    (g) => g.mode === 'tasks' || g.mode === 'habits' || g.mode === 'study'
+  ).length;
+  const hasAnyData =
+    tasks.length > 0 ||
+    activeHabits.length > 0 ||
+    studySessions.length > 0 ||
+    goals.length > 0 ||
+    notes.length > 0;
+  const hasRangeActivity =
+    tasksCompletedInRange.length > 0 ||
+    rangeHabitCompleted > 0 ||
+    studyRangeSeconds > 0 ||
+    journalDatesInRange.size > 0 ||
+    notesCreatedInRange > 0;
+
   return {
     window,
+    hasAnyData,
+    hasRangeActivity,
     overview: {
       tasksCompletedInRange: tasksCompletedInRange.length,
       taskCompletionRate: safePercent(tasksDueInRangeDone, tasksDueInRange.length),
@@ -419,6 +547,11 @@ export function computeProductivityAnalytics({
       journalDaysInRange: journalDatesInRange.size,
       totalNotesCount: regularNotes.length,
       totalJournalEntriesCount: new Set(journalEntries.map((j) => j.date).filter(Boolean)).size,
+      activeDaysInRange,
+      daysInRange: window.daysCount,
+      deltas,
+      activityHeatmapWeekly,
+      activityHeatmapMonthly,
       activityTrend: overviewActivityTrend,
     },
     study: {
@@ -442,6 +575,10 @@ export function computeProductivityAnalytics({
       rangeConsistency: habitConsistencyInRange,
       weeklyConsistency: habitWeeklyConsistency,
       monthlyConsistency: habitMonthlyConsistency,
+      completedInRange: rangeHabitCompleted,
+      scheduledInRange: rangeHabitScheduled,
+      bestCurrentStreak: bestStreakHabit?.currentStreak ?? 0,
+      bestHabitName: bestStreakHabit?.currentStreak ? bestStreakHabit.name : '',
       comparisons: habitComparisons,
       heatmapCells,
     },
@@ -450,7 +587,10 @@ export function computeProductivityAnalytics({
       completedTotal: completedTasks.length,
       pendingCount: pendingTasks.length,
       overdueCount: overdueTasks.length,
+      highPendingCount: priorityCounts.high.pending,
       completedInRange: tasksCompletedInRange.length,
+      dueInRangeCount: tasksDueInRange.length,
+      dueInRangeDone: tasksDueInRangeDone,
       overallCompletionRate: safePercent(completedTasks.length, tasks.length),
       rangeCompletionRate: safePercent(tasksDueInRangeDone, tasksDueInRange.length),
       priorityDistribution: priorityCounts,
@@ -462,6 +602,8 @@ export function computeProductivityAnalytics({
       completedCount: completedGoals.length,
       archivedCount: archivedGoals.length,
       overdueCount: overdueGoalsCount,
+      linkedGoalsCount,
+      numericActiveCount: numericGoals.length,
       averageProgress: averageGoalProgress,
       milestonesTotal: totalMilestonesCount,
       milestonesCompleted: completedMilestonesCount,

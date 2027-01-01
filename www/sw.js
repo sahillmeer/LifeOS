@@ -2,7 +2,7 @@
  * LifeOS Offline-First Service Worker (Web / PWA preview cache)
  */
 
-const CACHE_NAME = 'lifeos-shell-v7';
+const CACHE_NAME = 'lifeos-shell-v18';
 
 const SHELL_ASSETS = [
   './',
@@ -21,6 +21,7 @@ const SHELL_ASSETS = [
   './src/core/router.js',
   './src/core/platform.js',
   './src/core/backup.js',
+  './src/core/community.js',
   './src/shared/utils/dom.js',
   './src/shared/utils/date.js',
   './src/shared/utils/format.js',
@@ -33,7 +34,11 @@ const SHELL_ASSETS = [
   './src/shell/app-shell.js',
   './src/shell/backup-sheet.js',
   './src/shell/placeholder-view.js',
+  './src/shell/support-sheet.js',
+  './src/shell/whats-new-modal.js',
   './src/modules/dashboard/index.js',
+  './src/modules/dashboard/plan-service.js',
+  './src/modules/dashboard/plan-sheet.js',
   './src/modules/dashboard/service.js',
   './src/modules/dashboard/view.js',
   './src/modules/tasks/index.js',
@@ -46,6 +51,9 @@ const SHELL_ASSETS = [
   './src/modules/study/service.js',
   './src/modules/study/view.js',
   './src/modules/goals/index.js',
+  './src/modules/goals/link-service.js',
+  './src/modules/goals/link-sheet.js',
+  './src/modules/goals/progress-sheet.js',
   './src/modules/goals/service.js',
   './src/modules/goals/view.js',
   './src/modules/notes/index.js',

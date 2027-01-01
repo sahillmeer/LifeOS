@@ -31,7 +31,7 @@ const VIEW_OPTIONS = [
 const PRIORITY_META = {
   high: { label: 'High', badgeClass: 'badge--danger' },
   medium: { label: 'Medium', badgeClass: 'badge--warning' },
-  low: { label: 'Low', badgeClass: 'badge--neutral' },
+  low: { label: 'Low', badgeClass: 'badge--task' },
 };
 
 /**
@@ -260,6 +260,9 @@ export async function mountTasksView(container, { pushBackInterceptor, onEvent }
 
   const root = createEl('div', { className: 'stack-md animate-in' });
 
+  // Compact Blue Tasks Summary Hero (Level 1)
+  const taskHeroEl = createEl('section', { className: 'mod-hero mod-hero--tasks', 'aria-label': 'Tasks summary' });
+
   // Segmented view tabs
   const viewTabsEl = createEl('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Task views' });
 
@@ -297,7 +300,7 @@ export async function mountTasksView(container, { pushBackInterceptor, onEvent }
   const summaryRow = createEl('div', { className: 'row-between' });
   const listEl = createEl('div', { className: 'stack-sm' });
 
-  root.append(viewTabsEl, controlsRow, categoryChipStrip, summaryRow, listEl);
+  root.append(taskHeroEl, viewTabsEl, controlsRow, categoryChipStrip, summaryRow, listEl);
   container.append(root);
 
   function hasActiveFilters() {
@@ -613,7 +616,7 @@ export async function mountTasksView(container, { pushBackInterceptor, onEvent }
         createEl(
           'article',
           {
-            className: `task-card ${isDone ? 'task-card--done' : ''} ${overdue ? 'task-card--overdue' : ''}`,
+            className: `task-card task-card--p-${task.priority || 'medium'} ${isDone ? 'task-card--done' : ''} ${overdue ? 'task-card--overdue' : ''}`,
           },
           [checkBtn, bodyBtn, deleteBtn]
         )
@@ -621,8 +624,49 @@ export async function mountTasksView(container, { pushBackInterceptor, onEvent }
     }
   }
 
+  function renderTaskHero() {
+    const todayKey = toLocalDateKey();
+    const doneCount = allTasks.filter((t) => t.status === 'done').length;
+    const pendingCount = allTasks.filter((t) => t.status !== 'done').length;
+    const overdueCount = allTasks.filter((t) => isTaskOverdue(t, todayKey)).length;
+
+    clearEl(taskHeroEl);
+    taskHeroEl.append(
+      createEl('div', { className: 'mod-card-head' }, [
+        createEl('div', { className: 'mod-card-head__left' }, [
+          createEl('span', { className: 'mod-icon-box mod-icon-box--task', 'aria-hidden': 'true' }, [
+            createIcon('checkSquare', 17),
+          ]),
+          createEl('div', { className: 'mod-card-head__text' }, [
+            createEl('span', { className: 'mod-card-head__title', text: 'Tasks Overview' }),
+            createEl('span', {
+              className: 'mod-card-head__sub',
+              style: 'color: var(--accent-task-strong);',
+              text: overdueCount > 0 ? `${overdueCount} overdue · stay on top` : 'Everything on schedule',
+            }),
+          ]),
+        ]),
+      ]),
+      createEl('div', { className: 'stat-grid' }, [
+        createEl('div', { className: 'mod-stat mod-stat--task' }, [
+          createEl('span', { className: 'stat-tile__val', text: String(doneCount) }),
+          createEl('span', { className: 't-micro', text: 'Done' }),
+        ]),
+        createEl('div', { className: 'mod-stat mod-stat--task' }, [
+          createEl('span', { className: 'stat-tile__val', text: String(pendingCount) }),
+          createEl('span', { className: 't-micro', text: 'Pending' }),
+        ]),
+        createEl('div', { className: `mod-stat ${overdueCount > 0 ? 'mod-stat--danger' : 'mod-stat--task'}` }, [
+          createEl('span', { className: 'stat-tile__val', text: String(overdueCount) }),
+          createEl('span', { className: 't-micro', text: 'Overdue' }),
+        ]),
+      ])
+    );
+  }
+
   async function refresh() {
     allTasks = await taskService.listTasks();
+    renderTaskHero();
     renderCategoryChips();
     renderList();
   }

@@ -27,6 +27,12 @@ import {
   groupMilestonesByGoal,
   queryGoals,
 } from '../goals/service.js';
+import { groupLinksByGoal } from '../goals/link-service.js';
+import { DEFAULT_STUDY_TARGETS } from '../study/service.js';
+import {
+  findCarryOverCandidates,
+  resolveDailyPlanItems,
+} from './plan-service.js';
 
 /**
  * Builds a complete Dashboard snapshot from raw IndexedDB records.
@@ -37,6 +43,11 @@ import {
  * @param {import('../habits/service.js').HabitLogRecord[]} input.habitLogs
  * @param {import('../goals/service.js').GoalRecord[]} [input.goals=[]]
  * @param {import('../goals/service.js').GoalMilestoneRecord[]} [input.goalMilestones=[]]
+ * @param {import('../goals/link-service.js').GoalLinkRecord[]} [input.goalLinks=[]]
+ * @param {import('../study/service.js').StudySession[]} [input.studySessions=[]]
+ * @param {{ dailyMinutes?: number, weeklyMinutes?: number } | null} [input.studyTargets=null]
+ * @param {import('./plan-service.js').DailyPlanRecord[]} [input.dailyPlans=[]]
+ * @param {{ todayKey?: string, sourceDate?: string } | null} [input.dismissedCarryOver=null]
  * @param {Date} [input.now=new Date()]
  */
 export function buildDashboardSnapshot({
@@ -45,11 +56,37 @@ export function buildDashboardSnapshot({
   habitLogs,
   goals = [],
   goalMilestones = [],
+  goalLinks = [],
+  studySessions = [],
+  studyTargets = null,
+  dailyPlans = [],
+  dismissedCarryOver = null,
   now = new Date(),
 }) {
   const todayKey = toLocalDateKey(now);
   const logsByHabit = groupLogsByHabit(habitLogs);
   const activeHabits = habits.filter((h) => !h.archived);
+
+  // --- Plan Today ---
+  const todayPlanRecord = dailyPlans.find((p) => p?.date === todayKey) ?? null;
+  const dailyPlan = resolveDailyPlanItems({
+    plan: todayPlanRecord,
+    tasks,
+    habits,
+    habitLogs,
+    goals,
+    goalMilestones,
+    goalLinks,
+    studySessions,
+    todayKey,
+  });
+  const carryOver = findCarryOverCandidates({
+    allPlans: dailyPlans,
+    todayPlan: todayPlanRecord,
+    tasks,
+    todayKey,
+    dismissedMeta: dismissedCarryOver,
+  });
 
   // --- Tasks summary ---
   const pendingTasks = queryTasks(tasks, { view: 'all', sortBy: 'dueDate', todayKey }).filter(
@@ -135,18 +172,25 @@ export function buildDashboardSnapshot({
 
   // --- Goals summary ---
   const milestonesByGoal = groupMilestonesByGoal(goalMilestones);
+  const linksByGoal = groupLinksByGoal(goalLinks);
   const activeGoals = queryGoals(goals, milestonesByGoal, {
     view: 'active',
     sortBy: 'targetDate',
     todayKey,
+    linksByGoal,
+    tasks,
+    habits,
+    habitLogs,
+    studySessions,
   });
   const goalsOverdueCount = activeGoals.filter((g) => g.overdue).length;
+  const numericGoals = activeGoals.filter((g) => g.progress.percentage !== null);
   const averageGoalProgressPct =
-    activeGoals.length > 0
+    numericGoals.length > 0
       ? Math.round(
-          activeGoals.reduce((sum, g) => sum + g.progress.percentage, 0) / activeGoals.length
+          numericGoals.reduce((sum, g) => sum + g.progress.percentage, 0) / numericGoals.length
         )
-      : 0;
+      : null;
 
   const topActiveGoals = activeGoals.slice(0, 3).map((item) => ({
     id: item.goal.id,
@@ -155,15 +199,35 @@ export function buildDashboardSnapshot({
     targetDate: item.goal.targetDate,
     overdue: item.overdue,
     percentage: item.progress.percentage,
+    barPercentage: item.progress.barPercentage ?? (item.progress.percentage ?? 0),
+    hasDenominator: item.progress.hasDenominator ?? item.progress.percentage !== null,
+    isFiniteGoal: item.progress.isFiniteGoal ?? true,
+    metricLabel: item.progress.metricLabel,
     mode: item.progress.mode,
     completedMilestones: item.progress.completedMilestones,
     totalMilestones: item.progress.totalMilestones,
   }));
 
+  // --- Study summary (read-only for Daily Pulse hero) ---
+  const studyTodaySeconds = studySessions
+    .filter((s) => s && s.date === todayKey)
+    .reduce((sum, s) => sum + Math.max(0, Number(s.durationSeconds) || 0), 0);
+  const dailyTargetMinutes = Math.max(
+    1,
+    Number(studyTargets?.dailyMinutes) || DEFAULT_STUDY_TARGETS.dailyMinutes
+  );
+  const studyDailyTargetSeconds = dailyTargetMinutes * 60;
+  const studyDailyPct = Math.min(
+    100,
+    Math.round((studyTodaySeconds / studyDailyTargetSeconds) * 100)
+  );
+
   return {
     todayKey,
     formattedDate: formatFullDate(now),
     greeting: getGreeting(now),
+    dailyPlan,
+    carryOver,
     tasks: {
       total: tasks.length,
       pendingCount: pendingTasks.length,
@@ -189,6 +253,11 @@ export function buildDashboardSnapshot({
       overdueCount: goalsOverdueCount,
       averageProgressPct: averageGoalProgressPct,
       topActiveGoals,
+    },
+    study: {
+      todaySeconds: studyTodaySeconds,
+      dailyTargetSeconds: studyDailyTargetSeconds,
+      dailyPct: studyDailyPct,
     },
   };
 }

@@ -8,12 +8,12 @@ import { mountAnalyticsView } from './view.js';
 export const analyticsModuleMeta = {
   id: 'analytics',
   route: '/analytics',
-  title: 'Productivity Analytics',
-  navLabel: 'Analytics',
+  title: 'Insights',
+  navLabel: 'Insights',
   icon: 'barChart',
   navPlacement: 'more',
   status: 'ready',
-  description: 'Client-side charts and consistency trends',
+  description: 'Activity heatmap, consistency trends, and breakdowns',
 };
 
 /**

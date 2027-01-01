@@ -13,7 +13,7 @@ export const studyModuleMeta = {
   title: 'Study',
   navLabel: 'Study',
   icon: 'bookOpen',
-  navPlacement: 'primary',
+  navPlacement: 'more',
   status: 'ready',
   description: 'Focus timer, subjects, and session logs',
 };

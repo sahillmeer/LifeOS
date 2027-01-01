@@ -12,7 +12,7 @@ import { toLocalDateKey } from '../shared/utils/date.js';
 
 export const BACKUP_FORMAT = 'lifeos.backup';
 export const BACKUP_SCHEMA_VERSION = 1;
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 
 /**
  * @typedef {Object} LifeOSBackupPayload
@@ -137,6 +137,127 @@ export function validateBackupPayload(raw) {
         if (noteValidationFailed) continue;
       }
 
+      if (storeName === 'daily_plans') {
+        const seenPlanDates = new Set();
+        const validTypes = new Set(['task', 'habit', 'goal']);
+        let planValidationFailed = false;
+        for (let i = 0; i < records.length; i += 1) {
+          const item = /** @type {Record<string, any>} */ (records[i]);
+          if (typeof item.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) {
+            errors.push(`Daily plan at index ${i} is missing a valid YYYY-MM-DD date.`);
+            planValidationFailed = true;
+            break;
+          }
+          if (seenPlanDates.has(item.date)) {
+            errors.push(`Backup contains duplicate daily plans for date "${item.date}".`);
+            planValidationFailed = true;
+            break;
+          }
+          seenPlanDates.add(item.date);
+
+          if (!Array.isArray(item.items)) {
+            errors.push(`Daily plan for "${item.date}" must include an "items" array.`);
+            planValidationFailed = true;
+            break;
+          }
+          if (item.items.length > 3) {
+            errors.push(`Daily plan for "${item.date}" exceeds the maximum of 3 priorities.`);
+            planValidationFailed = true;
+            break;
+          }
+
+          const seenRefs = new Set();
+          for (let j = 0; j < item.items.length; j += 1) {
+            const ref = item.items[j];
+            if (
+              !ref ||
+              typeof ref !== 'object' ||
+              !validTypes.has(ref.type) ||
+              typeof ref.itemId !== 'string' ||
+              !ref.itemId.trim()
+            ) {
+              errors.push(`Daily plan for "${item.date}" has an invalid priority reference at index ${j}.`);
+              planValidationFailed = true;
+              break;
+            }
+            const refKey = `${ref.type}:${ref.itemId}`;
+            if (seenRefs.has(refKey)) {
+              errors.push(`Daily plan for "${item.date}" contains duplicate reference "${refKey}".`);
+              planValidationFailed = true;
+              break;
+            }
+            seenRefs.add(refKey);
+          }
+          if (planValidationFailed) break;
+        }
+        if (planValidationFailed) continue;
+      }
+
+      if (storeName === 'goals') {
+        const validSources = new Set(['manual', 'milestones', 'tasks', 'habits', 'study']);
+        let goalValidationFailed = false;
+        for (let i = 0; i < records.length; i += 1) {
+          const item = /** @type {Record<string, any>} */ (records[i]);
+          if (item.progressSource !== undefined && !validSources.has(item.progressSource)) {
+            errors.push(`Store "goals" record at index ${i} has invalid progressSource "${String(item.progressSource)}".`);
+            goalValidationFailed = true;
+            break;
+          }
+          if (
+            item.targetStudyMinutes !== undefined &&
+            item.targetStudyMinutes !== null &&
+            (typeof item.targetStudyMinutes !== 'number' ||
+              !Number.isFinite(item.targetStudyMinutes) ||
+              item.targetStudyMinutes <= 0)
+          ) {
+            errors.push(`Store "goals" record at index ${i} has invalid targetStudyMinutes.`);
+            goalValidationFailed = true;
+            break;
+          }
+          if (
+            item.includePreGoalStudySessions !== undefined &&
+            typeof item.includePreGoalStudySessions !== 'boolean'
+          ) {
+            errors.push(`Store "goals" record at index ${i} has invalid includePreGoalStudySessions flag.`);
+            goalValidationFailed = true;
+            break;
+          }
+        }
+        if (goalValidationFailed) continue;
+      }
+
+      if (storeName === 'goal_links') {
+        const validItemTypes = new Set(['task', 'habit', 'study_session']);
+        const seenTuples = new Set();
+        let linkValidationFailed = false;
+        for (let i = 0; i < records.length; i += 1) {
+          const item = /** @type {Record<string, any>} */ (records[i]);
+          if (typeof item.goalId !== 'string' || !item.goalId.trim()) {
+            errors.push(`Goal link at index ${i} is missing a valid goalId.`);
+            linkValidationFailed = true;
+            break;
+          }
+          if (!validItemTypes.has(item.itemType)) {
+            errors.push(`Goal link at index ${i} has invalid itemType "${String(item.itemType)}".`);
+            linkValidationFailed = true;
+            break;
+          }
+          if (typeof item.itemId !== 'string' || !item.itemId.trim()) {
+            errors.push(`Goal link at index ${i} is missing a valid itemId.`);
+            linkValidationFailed = true;
+            break;
+          }
+          const tupleKey = `${item.goalId}::${item.itemType}::${item.itemId}`;
+          if (seenTuples.has(tupleKey)) {
+            errors.push(`Backup contains duplicate goal link for "${tupleKey}".`);
+            linkValidationFailed = true;
+            break;
+          }
+          seenTuples.add(tupleKey);
+        }
+        if (linkValidationFailed) continue;
+      }
+
       storeCounts[storeName] = records.length;
       totalRecords += records.length;
     }
@@ -171,6 +292,26 @@ export async function restoreBackupPayload(dbClient, rawPayload, options = {}) {
     ? [...STORE_NAMES]
     : Object.keys(payload.stores).filter((name) => STORE_NAMES.includes(name));
 
+  const existingPlanIdsByDate = new Map();
+  if (mode === 'merge' && storesToTouch.includes('daily_plans')) {
+    const existingPlans = await dbClient.getAll('daily_plans');
+    for (const plan of existingPlans) {
+      if (plan?.date && plan?.id) {
+        existingPlanIdsByDate.set(plan.date, plan.id);
+      }
+    }
+  }
+
+  const existingLinkIdsByTuple = new Map();
+  if (mode === 'merge' && storesToTouch.includes('goal_links')) {
+    const existingLinks = await dbClient.getAll('goal_links');
+    for (const link of existingLinks) {
+      if (link?.goalId && link?.itemType && link?.itemId && link?.id) {
+        existingLinkIdsByTuple.set(`${link.goalId}::${link.itemType}::${link.itemId}`, link.id);
+      }
+    }
+  }
+
   if (storesToTouch.length > 0) {
     await dbClient.withTransaction(storesToTouch, 'readwrite', (tx) => {
       for (const storeName of storesToTouch) {
@@ -180,6 +321,20 @@ export async function restoreBackupPayload(dbClient, rawPayload, options = {}) {
         }
         const records = payload.stores[storeName] ?? [];
         for (const record of records) {
+          if (mode === 'merge' && storeName === 'daily_plans') {
+            const plan = /** @type {Record<string, any>} */ (record);
+            const existingId = existingPlanIdsByDate.get(plan.date);
+            if (existingId && existingId !== plan.id) {
+              store.delete(existingId);
+            }
+          } else if (mode === 'merge' && storeName === 'goal_links') {
+            const link = /** @type {Record<string, any>} */ (record);
+            const tupleKey = `${link.goalId}::${link.itemType}::${link.itemId}`;
+            const existingId = existingLinkIdsByTuple.get(tupleKey);
+            if (existingId && existingId !== link.id) {
+              store.delete(existingId);
+            }
+          }
           store.put(record);
         }
       }

@@ -376,13 +376,40 @@ export function openWritingEditor({
   });
 
   let releaseBack = () => {};
+  let scrollTimer = null;
+
+  function isEditableInEditor(el) {
+    if (!el || !overlay.contains(el)) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  function keepEditorFieldVisible() {
+    if (isClosing) return;
+    if (!isEditableInEditor(document.activeElement)) return;
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null;
+      if (!isClosing && isEditableInEditor(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: 'nearest' });
+      }
+    }, 120);
+  }
 
   function forceClose() {
     if (isClosing) return;
     isClosing = true;
     if (autosaveTimer) clearTimeout(autosaveTimer);
+    if (scrollTimer) {
+      clearTimeout(scrollTimer);
+      scrollTimer = null;
+    }
     releaseBack();
     document.removeEventListener('keydown', onKeydown);
+    overlay.removeEventListener('focusin', keepEditorFieldVisible);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', keepEditorFieldVisible);
+    }
     overlay.remove();
     if (previousFocus && typeof previousFocus.focus === 'function') {
       previousFocus.focus();
@@ -417,6 +444,10 @@ export function openWritingEditor({
   }
 
   backBtn.addEventListener('click', () => attemptClose());
+  overlay.addEventListener('focusin', keepEditorFieldVisible);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', keepEditorFieldVisible);
+  }
   document.addEventListener('keydown', onKeydown);
   releaseBack = pushBackInterceptor(() => {
     attemptClose();

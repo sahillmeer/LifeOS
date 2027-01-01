@@ -277,14 +277,14 @@ export async function mountNotesView(container, { pushBackInterceptor, onEvent }
         );
 
         const metaBadges = [
-          note.pinned ? createEl('span', { className: 'badge badge--warning', text: 'Pinned' }) : null,
+          note.pinned ? createEl('span', { className: 'badge badge--danger', text: 'Pinned' }) : null,
           ...(note.tags ?? []).map((t) =>
             createEl('span', { className: 'badge badge--neutral', text: t })
           ),
         ].filter(Boolean);
 
         listWrap.append(
-          createEl('article', { className: 'card stack-xs' }, [
+          createEl('article', { className: `card ${note.pinned ? 'card--note-pinned' : 'card--note'} stack-xs` }, [
             createEl('div', { className: 'row-between', style: 'align-items:flex-start;' }, [
               createEl(
                 'button',
@@ -446,7 +446,7 @@ export async function mountNotesView(container, { pushBackInterceptor, onEvent }
       }),
     ]);
 
-    const calendarCard = createEl('section', { className: 'card stack-sm' }, [
+    const calendarCard = createEl('section', { className: 'mod-hero mod-hero--notes stack-sm' }, [
       createEl('div', { className: 'row-between' }, [
         createEl(
           'button',

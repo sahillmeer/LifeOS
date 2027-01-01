@@ -548,9 +548,22 @@ export async function mountStudyView(container, { pushBackInterceptor, onEvent }
         : 'badge--warning'
       : 'badge--neutral';
 
-    const timerCard = createEl('section', { className: 'card card--elevated stack-sm' }, [
-      createEl('div', { className: 'row-between' }, [
-        createEl('span', { className: 't-heading', text: 'Focus Timer' }),
+    const isRunning = liveTimer?.status === 'running';
+    const timerCard = createEl('section', { className: `mod-hero mod-hero--study ${isRunning ? 'is-focusing' : ''} stack-sm` }, [
+      createEl('div', { className: 'mod-card-head' }, [
+        createEl('div', { className: 'mod-card-head__left' }, [
+          createEl('span', { className: 'mod-icon-box mod-icon-box--study', 'aria-hidden': 'true' }, [
+            createIcon('bookOpen', 17),
+          ]),
+          createEl('div', { className: 'mod-card-head__text' }, [
+            createEl('span', { className: 'mod-card-head__title', text: 'Focus Timer' }),
+            createEl('span', {
+              className: 'mod-card-head__sub',
+              style: 'color: var(--accent-study-strong);',
+              text: isRunning ? 'Deep work session running' : liveTimer ? 'Session paused' : 'Ready when you are',
+            }),
+          ]),
+        ]),
         createEl('span', { className: `badge ${timerBadgeClass}`, text: timerBadgeText }),
       ]),
       clockEl,
@@ -722,7 +735,7 @@ export async function mountStudyView(container, { pushBackInterceptor, onEvent }
     root.append(timerCard);
 
     // 2. Daily & Weekly Targets Summary
-    const targetsCard = createEl('section', { className: 'card stack-sm' }, [
+    const targetsCard = createEl('section', { className: 'card card--study stack-sm' }, [
       createEl('div', { className: 'row-between' }, [
         createEl('h2', { className: 't-heading', text: 'Study Progress' }),
         createEl('button', {
@@ -756,7 +769,7 @@ export async function mountStudyView(container, { pushBackInterceptor, onEvent }
           createEl('span', { className: 't-micro t-num', text: `${summary.dailyProgressPct}%` }),
         ]),
         createEl('div', { className: 'progress-track' }, [
-          createEl('div', { className: 'progress-fill', style: `width: ${summary.dailyProgressPct}%` }),
+          createEl('div', { className: 'progress-fill progress-fill--study', style: `width: ${summary.dailyProgressPct}%` }),
         ]),
       ]),
       createEl('div', { className: 'stack-xs' }, [
@@ -768,7 +781,7 @@ export async function mountStudyView(container, { pushBackInterceptor, onEvent }
           createEl('span', { className: 't-micro t-num', text: `${summary.weeklyProgressPct}%` }),
         ]),
         createEl('div', { className: 'progress-track' }, [
-          createEl('div', { className: 'progress-fill', style: `width: ${summary.weeklyProgressPct}%` }),
+          createEl('div', { className: 'progress-fill progress-fill--study', style: `width: ${summary.weeklyProgressPct}%` }),
         ]),
       ]),
     ]);

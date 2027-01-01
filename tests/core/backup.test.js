@@ -332,3 +332,236 @@ test('exports and restores complete backup across every Phase 1-4 store', async 
   assert.equal((await dst.getById('settings', 'app_preferences'))?.accent, 'sky');
   assert.equal((await dst.getById('goal_milestones', 'gm1'))?.completed, true);
 });
+
+test('validates, exports, and restores daily_plans in replace and merge modes while keeping old backups restorable', async () => {
+  // Invalid date
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: { daily_plans: [{ id: 'bad', date: '26-12-2026', items: [] }] },
+    }).valid,
+    false
+  );
+  // Duplicate date
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: {
+        daily_plans: [
+          { id: '2026-12-26', date: '2026-12-26', items: [] },
+          { id: 'plan_dup', date: '2026-12-26', items: [] },
+        ],
+      },
+    }).valid,
+    false
+  );
+  // More than 3 items
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: {
+        daily_plans: [
+          {
+            id: '2026-12-26',
+            date: '2026-12-26',
+            items: [
+              { type: 'task', itemId: 't1' },
+              { type: 'task', itemId: 't2' },
+              { type: 'habit', itemId: 'h1' },
+              { type: 'goal', itemId: 'g1' },
+            ],
+          },
+        ],
+      },
+    }).valid,
+    false
+  );
+  // Duplicate reference within one plan
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: {
+        daily_plans: [
+          {
+            id: '2026-12-26',
+            date: '2026-12-26',
+            items: [
+              { type: 'task', itemId: 't1' },
+              { type: 'task', itemId: 't1' },
+            ],
+          },
+        ],
+      },
+    }).valid,
+    false
+  );
+
+  // Export & replace restore
+  const src = createDatabaseClient({ idb: createFakeIndexedDB(), name: 'test_dp_src' });
+  await src.put('tasks', { id: 't1', title: 'Focus task', status: 'todo' });
+  await src.put('daily_plans', {
+    id: '2026-12-25',
+    date: '2026-12-25',
+    items: [{ type: 'task', itemId: 't1', addedAt: '2026-12-25T08:00:00Z' }],
+    createdAt: '2026-12-25T08:00:00Z',
+    updatedAt: '2026-12-25T08:00:00Z',
+  });
+
+  const payload = await exportBackupPayload(src);
+  assert.equal(validateBackupPayload(payload).valid, true);
+  assert.equal(payload.stores.daily_plans.length, 1);
+
+  const dst = createDatabaseClient({ idb: createFakeIndexedDB(), name: 'test_dp_dst' });
+  await dst.put('daily_plans', {
+    id: '2026-12-26',
+    date: '2026-12-26',
+    items: [{ type: 'goal', itemId: 'g_keep', addedAt: '2026-12-26T08:00:00Z' }],
+    createdAt: '2026-12-26T08:00:00Z',
+    updatedAt: '2026-12-26T08:00:00Z',
+  });
+
+  // Merge preserves 2026-12-26 while adding 2026-12-25
+  await restoreBackupPayload(dst, payload, { mode: 'merge' });
+  assert.equal((await dst.getAll('daily_plans')).length, 2);
+  assert.equal((await dst.getById('daily_plans', '2026-12-26'))?.items[0].itemId, 'g_keep');
+  assert.equal((await dst.getById('daily_plans', '2026-12-25'))?.items[0].itemId, 't1');
+
+  // Merge handles same date with different id cleanly without unique index failure
+  const altIdPayload = {
+    format: BACKUP_FORMAT,
+    schemaVersion: 1,
+    dbVersion: 5,
+    appVersion: '0.1.0',
+    exportedAt: '2026-12-26T10:00:00Z',
+    stores: {
+      daily_plans: [
+        {
+          id: 'plan_alt_2026-12-26',
+          date: '2026-12-26',
+          items: [{ type: 'habit', itemId: 'h_new', addedAt: '2026-12-26T10:00:00Z' }],
+          createdAt: '2026-12-26T10:00:00Z',
+          updatedAt: '2026-12-26T10:00:00Z',
+        },
+      ],
+    },
+  };
+  await restoreBackupPayload(dst, altIdPayload, { mode: 'merge' });
+  const dec26Plans = await dst.queryByIndex('daily_plans', 'date', '2026-12-26');
+  assert.equal(dec26Plans.length, 1);
+  assert.equal(dec26Plans[0].items[0].itemId, 'h_new');
+
+  // Old backup without daily_plans remains restorable in replace mode
+  const oldBackup = {
+    format: BACKUP_FORMAT,
+    schemaVersion: 1,
+    dbVersion: 4,
+    appVersion: '0.1.0',
+    exportedAt: '2026-12-20T08:00:00Z',
+    stores: {
+      tasks: [{ id: 'old_t', title: 'Legacy v4 task', status: 'todo' }],
+    },
+  };
+  assert.equal(validateBackupPayload(oldBackup).valid, true);
+  await restoreBackupPayload(dst, oldBackup, { mode: 'replace' });
+  assert.equal((await dst.getAll('daily_plans')).length, 0);
+  assert.equal((await dst.getById('tasks', 'old_t'))?.title, 'Legacy v4 task');
+});
+
+test('validates, exports, and restores goal_links in replace/merge modes while keeping older backups restorable', async () => {
+  // Invalid optional GoalRecord fields
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: { goals: [{ id: 'g1', title: 'Bad source', progressSource: 'bogus' }] },
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: { goals: [{ id: 'g1', title: 'Bad target', targetStudyMinutes: -10 }] },
+    }).valid,
+    false
+  );
+  // Invalid goal_links records
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: { goal_links: [{ id: 'l1', goalId: 'g1', itemType: 'invalid', itemId: 'x1' }] },
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateBackupPayload({
+      format: BACKUP_FORMAT,
+      schemaVersion: 1,
+      stores: {
+        goal_links: [
+          { id: 'l1', goalId: 'g1', itemType: 'task', itemId: 't1' },
+          { id: 'l2', goalId: 'g1', itemType: 'task', itemId: 't1' },
+        ],
+      },
+    }).valid,
+    false
+  );
+
+  // Export & restore
+  const src = createDatabaseClient({ idb: createFakeIndexedDB(), name: 'test_gl_src' });
+  await src.put('goals', {
+    id: 'g1',
+    title: 'Algorithms',
+    status: 'active',
+    progressSource: 'study',
+    targetStudyMinutes: 300,
+    includePreGoalStudySessions: false,
+  });
+  await src.put('goal_links', {
+    id: 'g1__study_session__s1',
+    goalId: 'g1',
+    itemType: 'study_session',
+    itemId: 's1',
+    createdAt: '2026-12-26T08:00:00Z',
+  });
+
+  const payload = await exportBackupPayload(src);
+  assert.equal(validateBackupPayload(payload).valid, true);
+  assert.equal(payload.stores.goal_links.length, 1);
+
+  const dst = createDatabaseClient({ idb: createFakeIndexedDB(), name: 'test_gl_dst' });
+  await dst.put('goal_links', {
+    id: 'alt_link_id',
+    goalId: 'g1',
+    itemType: 'study_session',
+    itemId: 's1',
+    createdAt: '2026-12-25T08:00:00Z',
+  });
+
+  // Merge replaces conflicting alt ID for same (goalId, itemType, itemId) tuple cleanly
+  await restoreBackupPayload(dst, payload, { mode: 'merge' });
+  const mergedLinks = await dst.queryByIndex('goal_links', 'goal_item', ['g1', 'study_session', 's1']);
+  assert.equal(mergedLinks.length, 1);
+  assert.equal(mergedLinks[0].id, 'g1__study_session__s1');
+
+  // Legacy v5 backup without goal_links or optional goal fields remains restorable
+  const v5Backup = {
+    format: BACKUP_FORMAT,
+    schemaVersion: 1,
+    dbVersion: 5,
+    appVersion: '0.1.0',
+    exportedAt: '2026-12-26T06:00:00Z',
+    stores: {
+      goals: [{ id: 'legacy_g', title: 'Legacy Goal', status: 'active', manualProgress: 30 }],
+    },
+  };
+  assert.equal(validateBackupPayload(v5Backup).valid, true);
+  await restoreBackupPayload(dst, v5Backup, { mode: 'replace' });
+  assert.equal((await dst.getAll('goal_links')).length, 0);
+  assert.equal((await dst.getById('goals', 'legacy_g'))?.manualProgress, 30);
+});

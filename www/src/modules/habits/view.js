@@ -442,14 +442,20 @@ export async function mountHabitsView(container, { pushBackInterceptor, onEvent 
         weekStartDay: prefs.weekStartDay,
       });
 
-      const overviewCard = createEl('section', { className: 'card card--elevated stack-sm' }, [
-        createEl('div', { className: 'row-between' }, [
-          createEl('div', { className: 'stack-xs' }, [
-            createEl('span', { className: 't-heading', text: 'Consistency Heatmap' }),
-            createEl('span', {
-              className: 't-micro',
-              text: `${completedTodayCount}/${scheduledTodayCount} due today · ${weeklyPct}% 7-day rate`,
-            }),
+      const overviewCard = createEl('section', { className: 'mod-hero mod-hero--habits stack-sm' }, [
+        createEl('div', { className: 'mod-card-head' }, [
+          createEl('div', { className: 'mod-card-head__left' }, [
+            createEl('span', { className: 'mod-icon-box mod-icon-box--habit', 'aria-hidden': 'true' }, [
+              createIcon('repeat', 17),
+            ]),
+            createEl('div', { className: 'mod-card-head__text' }, [
+              createEl('span', { className: 'mod-card-head__title', text: 'Consistency Heatmap' }),
+              createEl('span', {
+                className: 'mod-card-head__sub',
+                style: 'color: var(--accent-habit-strong);',
+                text: `${completedTodayCount}/${scheduledTodayCount} due today · ${weeklyPct}% 7-day rate`,
+              }),
+            ]),
           ]),
           createEl('span', { className: 'badge badge--warning' }, [
             createIcon('flame', 14),
@@ -578,7 +584,7 @@ export async function mountHabitsView(container, { pushBackInterceptor, onEvent 
       );
 
       listWrap.append(
-        createEl('article', { className: 'card stack-sm' }, [
+        createEl('article', { className: 'card card--habit stack-sm' }, [
           createEl('div', { className: 'row-between', style: 'align-items: flex-start;' }, [
             checkBtn,
             headerBtn,

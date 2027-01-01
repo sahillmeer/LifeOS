@@ -10,6 +10,13 @@ import { db as defaultDb } from '../../core/db.js';
 import { eventBus as defaultBus } from '../../core/event-bus.js';
 import { toLocalDateKey } from '../../shared/utils/date.js';
 import { generateId } from '../../shared/utils/id.js';
+import {
+  GOAL_PROGRESS_SOURCES,
+  computeGoalHabitsProgress,
+  computeGoalStudyProgress,
+  computeGoalTasksProgress,
+  resolveEffectiveProgressSource,
+} from './link-service.js';
 
 export const GOAL_CATEGORIES = Object.freeze([
   'Study',
@@ -32,7 +39,10 @@ export const GOAL_STATUSES = Object.freeze(['active', 'completed', 'archived']);
  * @property {string} targetDate - Local YYYY-MM-DD or ''
  * @property {'active' | 'completed' | 'archived'} status
  * @property {'active' | 'completed'} [previousStatus]
- * @property {number} manualProgress - 0..100 when no milestones exist
+ * @property {number} manualProgress - 0..100 when manual mode is active
+ * @property {'manual' | 'milestones' | 'tasks' | 'habits' | 'study'} [progressSource]
+ * @property {number | null} [targetStudyMinutes]
+ * @property {boolean} [includePreGoalStudySessions]
  * @property {string | null} completedAt
  * @property {string} createdAt
  * @property {string} updatedAt
@@ -67,6 +77,22 @@ export function normalizeProgressValue(raw) {
 }
 
 /**
+ * Validates and normalizes an optional study time target in minutes.
+ * @param {unknown} raw
+ * @returns {number | null}
+ */
+export function normalizeTargetStudyMinutes(raw) {
+  if (raw === '' || raw === null || raw === undefined) {
+    return null;
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) {
+    throw new Error('Study target must be greater than 0 minutes.');
+  }
+  return Math.round(num);
+}
+
+/**
  * Validates and normalizes goal input fields.
  * @param {Partial<GoalRecord>} input
  */
@@ -92,7 +118,8 @@ export function normalizeGoalInput(input) {
   const status = GOAL_STATUSES.includes(input?.status) ? input.status : 'active';
   const manualProgress = normalizeProgressValue(input?.manualProgress ?? 0);
 
-  return {
+  /** @type {Record<string, any>} */
+  const normalized = {
     title,
     description,
     category,
@@ -101,6 +128,23 @@ export function normalizeGoalInput(input) {
     status,
     manualProgress,
   };
+
+  if (input?.progressSource !== undefined) {
+    if (!GOAL_PROGRESS_SOURCES.includes(input.progressSource)) {
+      throw new Error(`Invalid progress source "${String(input.progressSource)}".`);
+    }
+    normalized.progressSource = input.progressSource;
+  }
+
+  if (input?.targetStudyMinutes !== undefined) {
+    normalized.targetStudyMinutes = normalizeTargetStudyMinutes(input.targetStudyMinutes);
+  }
+
+  if (input?.includePreGoalStudySessions !== undefined) {
+    normalized.includePreGoalStudySessions = Boolean(input.includePreGoalStudySessions);
+  }
+
+  return normalized;
 }
 
 /**
@@ -114,24 +158,77 @@ export function isGoalOverdue(goal, todayKey = toLocalDateKey()) {
 }
 
 /**
- * Computes goal progress automatically from milestones when present,
- * or falls back to validated manual progress (`0..100`) when no milestones exist.
+ * Computes goal progress from the single active progress source:
+ * - Legacy goals with no `progressSource` behave identically to before
+ *   (`milestones` if milestones exist, otherwise `manual`).
+ * - `'tasks'`, `'habits'`, and `'study'` calculate live from `context.links`.
+ * - Returns `percentage: null` (and `barPercentage: 0`, `hasDenominator: false`)
+ *   whenever the active source has zero denominator or no explicit study target.
  *
- * @param {Pick<GoalRecord, 'manualProgress' | 'status'>} goal
+ * @param {GoalRecord} goal
  * @param {GoalMilestoneRecord[]} [milestones=[]]
+ * @param {Object | null} [context=null]
+ * @param {import('./link-service.js').GoalLinkRecord[]} [context.links=[]]
+ * @param {import('../tasks/service.js').TaskRecord[]} [context.tasks=[]]
+ * @param {import('../habits/service.js').HabitRecord[]} [context.habits=[]]
+ * @param {import('../habits/service.js').HabitLogRecord[]} [context.habitLogs=[]]
+ * @param {import('../study/service.js').StudySession[]} [context.studySessions=[]]
+ * @param {string} [context.todayKey]
  */
-export function computeGoalProgress(goal, milestones = []) {
-  if (milestones.length > 0) {
+export function computeGoalProgress(goal, milestones = [], context = null) {
+  const mode = resolveEffectiveProgressSource(goal, milestones);
+
+  if (mode === 'tasks') {
+    return computeGoalTasksProgress(context?.links ?? [], context?.tasks ?? []);
+  }
+  if (mode === 'habits') {
+    return computeGoalHabitsProgress(
+      goal,
+      context?.links ?? [],
+      context?.habits ?? [],
+      context?.habitLogs ?? [],
+      context?.todayKey ?? toLocalDateKey()
+    );
+  }
+  if (mode === 'study') {
+    return computeGoalStudyProgress(
+      goal,
+      context?.links ?? [],
+      context?.studySessions ?? [],
+      context?.todayKey ?? toLocalDateKey()
+    );
+  }
+
+  if (mode === 'milestones') {
     const totalMilestones = milestones.length;
+    if (totalMilestones === 0) {
+      return {
+        mode: /** @type {const} */ ('milestones'),
+        percentage: null,
+        barPercentage: 0,
+        hasDenominator: false,
+        isFiniteGoal: true,
+        metricLabel: 'No milestones yet',
+        totalMilestones: 0,
+        completedMilestones: 0,
+        remainingMilestones: 0,
+        excludedCount: 0,
+      };
+    }
     const completedMilestones = milestones.filter((m) => Boolean(m.completed)).length;
     const remainingMilestones = totalMilestones - completedMilestones;
     const percentage = Math.round((completedMilestones / totalMilestones) * 100);
     return {
       mode: /** @type {const} */ ('milestones'),
       percentage,
+      barPercentage: percentage,
+      hasDenominator: true,
+      isFiniteGoal: true,
+      metricLabel: `${completedMilestones}/${totalMilestones} milestones`,
       totalMilestones,
       completedMilestones,
       remainingMilestones,
+      excludedCount: 0,
     };
   }
 
@@ -142,9 +239,14 @@ export function computeGoalProgress(goal, milestones = []) {
   return {
     mode: /** @type {const} */ ('manual'),
     percentage: manual,
+    barPercentage: manual,
+    hasDenominator: true,
+    isFiniteGoal: true,
+    metricLabel: 'Manual progress',
     totalMilestones: 0,
     completedMilestones: 0,
     remainingMilestones: 0,
+    excludedCount: 0,
   };
 }
 
@@ -178,6 +280,11 @@ export function groupMilestonesByGoal(milestones) {
  * @param {string} [options.category='all']
  * @param {'updatedAt' | 'targetDate' | 'progress'} [options.sortBy='updatedAt']
  * @param {string} [options.todayKey=toLocalDateKey()]
+ * @param {Map<string, import('./link-service.js').GoalLinkRecord[]>} [options.linksByGoal]
+ * @param {import('../tasks/service.js').TaskRecord[]} [options.tasks=[]]
+ * @param {import('../habits/service.js').HabitRecord[]} [options.habits=[]]
+ * @param {import('../habits/service.js').HabitLogRecord[]} [options.habitLogs=[]]
+ * @param {import('../study/service.js').StudySession[]} [options.studySessions=[]]
  */
 export function queryGoals(goals, milestonesByGoal, options = {}) {
   const {
@@ -185,16 +292,30 @@ export function queryGoals(goals, milestonesByGoal, options = {}) {
     category = 'all',
     sortBy = 'updatedAt',
     todayKey = toLocalDateKey(),
+    linksByGoal = null,
+    tasks = [],
+    habits = [],
+    habitLogs = [],
+    studySessions = [],
   } = options;
 
   const enriched = goals
     .filter((g) => g.status === view && (category === 'all' || g.category === category))
     .map((goal) => {
       const milestones = milestonesByGoal.get(goal.id) ?? [];
+      const links = linksByGoal?.get(goal.id) ?? [];
       return {
         goal,
         milestones,
-        progress: computeGoalProgress(goal, milestones),
+        links,
+        progress: computeGoalProgress(goal, milestones, {
+          links,
+          tasks,
+          habits,
+          habitLogs,
+          studySessions,
+          todayKey,
+        }),
         overdue: isGoalOverdue(goal, todayKey),
       };
     });
@@ -207,8 +328,13 @@ export function queryGoals(goals, milestonesByGoal, options = {}) {
       if (a.goal.targetDate && !b.goal.targetDate) return -1;
       if (!a.goal.targetDate && b.goal.targetDate) return 1;
     } else if (sortBy === 'progress') {
-      const diff = b.progress.percentage - a.progress.percentage;
-      if (diff !== 0) return diff;
+      const aVal = a.progress.percentage;
+      const bVal = b.progress.percentage;
+      if (aVal !== bVal) {
+        if (aVal === null) return 1;
+        if (bVal === null) return -1;
+        return bVal - aVal;
+      }
     }
 
     return (b.goal.updatedAt || '').localeCompare(a.goal.updatedAt || '');
@@ -233,20 +359,27 @@ export function createGoalService(dbClient = defaultDb, bus = defaultBus) {
   }
 
   /**
-   * Retrieves a goal and its sorted milestones.
+   * Retrieves a goal, its sorted milestones, and linked activity references.
    * @param {string} goalId
+   * @param {Object | null} [context=null]
    */
-  async function getGoalDetail(goalId) {
+  async function getGoalDetail(goalId, context = null) {
     const goal = await dbClient.getById('goals', goalId);
     if (!goal) return null;
-    const rawMilestones = await dbClient.queryByIndex('goal_milestones', 'goalId', goalId);
+    const [rawMilestones, links] = await Promise.all([
+      dbClient.queryByIndex('goal_milestones', 'goalId', goalId),
+      context?.links
+        ? Promise.resolve(context.links)
+        : dbClient.queryByIndex('goal_links', 'goalId', goalId),
+    ]);
     const milestones = rawMilestones.sort(
       (a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.createdAt || '').localeCompare(b.createdAt || '')
     );
     return {
       goal,
       milestones,
-      progress: computeGoalProgress(goal, milestones),
+      links,
+      progress: computeGoalProgress(goal, milestones, { ...(context ?? {}), links }),
     };
   }
 
@@ -303,6 +436,7 @@ export function createGoalService(dbClient = defaultDb, bus = defaultBus) {
 
   /**
    * Transitions a goal between active, completed, and archived states.
+   * Only auto-sets `manualProgress = 100` when the effective progress source is `'manual'`.
    * @param {string} id
    * @param {'active' | 'completed' | 'archived'} nextStatus
    * @returns {Promise<GoalRecord>}
@@ -316,6 +450,7 @@ export function createGoalService(dbClient = defaultDb, bus = defaultBus) {
 
     const now = new Date().toISOString();
     const milestones = await dbClient.queryByIndex('goal_milestones', 'goalId', id);
+    const effectiveSource = resolveEffectiveProgressSource(existing, milestones);
     const previousStatus =
       nextStatus === 'archived'
         ? existing.status === 'archived'
@@ -324,7 +459,7 @@ export function createGoalService(dbClient = defaultDb, bus = defaultBus) {
         : nextStatus;
 
     let manualProgress = existing.manualProgress ?? 0;
-    if (nextStatus === 'completed' && milestones.length === 0) {
+    if (nextStatus === 'completed' && effectiveSource === 'manual') {
       manualProgress = 100;
     }
 
@@ -355,20 +490,31 @@ export function createGoalService(dbClient = defaultDb, bus = defaultBus) {
   }
 
   /**
-   * Permanently deletes a goal and all associated milestones in one transaction.
+   * Permanently deletes a goal, its milestones, and its `goal_links` in one transaction.
+   * Original linked tasks, habits, and study sessions are never deleted.
    * @param {string} id
    * @returns {Promise<void>}
    */
   async function deleteGoal(id) {
-    const milestones = await dbClient.queryByIndex('goal_milestones', 'goalId', id);
-    await dbClient.withTransaction(['goals', 'goal_milestones'], 'readwrite', (tx) => {
+    const [milestones, links] = await Promise.all([
+      dbClient.queryByIndex('goal_milestones', 'goalId', id),
+      dbClient.queryByIndex('goal_links', 'goalId', id),
+    ]);
+    await dbClient.withTransaction(['goals', 'goal_milestones', 'goal_links'], 'readwrite', (tx) => {
       tx.objectStore('goals').delete(id);
       const msStore = tx.objectStore('goal_milestones');
       for (const m of milestones) {
         msStore.delete(m.id);
       }
+      const linkStore = tx.objectStore('goal_links');
+      for (const link of links) {
+        linkStore.delete(link.id);
+      }
     });
     bus.emit('goals:changed', { action: 'delete', id });
+    if (links.length > 0) {
+      bus.emit('goalLinks:changed', { action: 'cascade-delete', goalId: id });
+    }
   }
 
   /**

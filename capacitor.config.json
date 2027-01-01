@@ -11,14 +11,14 @@
     "StatusBar": {
       "overlaysWebView": true,
       "style": "DARK",
-      "backgroundColor": "#0f121b"
+      "backgroundColor": "#0a0b10"
     }
   },
   "android": {
-    "backgroundColor": "#0b0d12",
+    "backgroundColor": "#0a0b10",
     "allowMixedContent": false,
-    "captureInput": true,
-    "webContentsDebuggingEnabled": true
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
   },
   "server": {
     "androidScheme": "https"

@@ -7,14 +7,40 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def releaseKeystorePropertiesFile = rootProject.file('key.properties')
+def releaseKeystoreProperties = new Properties()
+def hasReleaseKeyPropertiesFile = releaseKeystorePropertiesFile.isFile()
+
+if (hasReleaseKeyPropertiesFile) {
+    releaseKeystorePropertiesFile.withReader('UTF-8') { reader ->
+        releaseKeystoreProperties.load(reader)
+    }
+}
+
+def requiredReleaseSigningKeys = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+def missingReleaseSigningKeys = requiredReleaseSigningKeys.findAll { key ->
+    def value = releaseKeystoreProperties.getProperty(key)
+    value == null || value.trim().isEmpty()
+}
+
+def releaseStoreFilePath = releaseKeystoreProperties.getProperty('storeFile')?.trim()
+def releaseStoreFile = releaseStoreFilePath
+    ? (new File(releaseStoreFilePath).isAbsolute()
+        ? new File(releaseStoreFilePath)
+        : rootProject.file(releaseStoreFilePath))
+    : null
+def hasReleaseStoreFile = releaseStoreFile != null && releaseStoreFile.isFile()
+def hasCompleteReleaseSigning =
+    hasReleaseKeyPropertiesFile && missingReleaseSigningKeys.isEmpty() && hasReleaseStoreFile
+
 android {
     namespace = "app.lifeos.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "app.lifeos.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "0.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,11 +48,49 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasCompleteReleaseSigning) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseKeystoreProperties.getProperty('storePassword')
+                keyAlias releaseKeystoreProperties.getProperty('keyAlias').trim()
+                keyPassword releaseKeystoreProperties.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasCompleteReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def requestedReleaseTasks = taskGraph.allTasks.findAll { task ->
+        task.project == project && task.name in ['assembleRelease', 'bundleRelease']
+    }
+    if (!requestedReleaseTasks.isEmpty() && !hasCompleteReleaseSigning) {
+        def taskList = requestedReleaseTasks.collect { it.path }.join(', ')
+        if (!hasReleaseKeyPropertiesFile) {
+            throw new GradleException(
+                "Release signing is not configured for ${taskList}. " +
+                "Create android/key.properties with storeFile, storePassword, keyAlias, and keyPassword."
+            )
+        }
+        if (!missingReleaseSigningKeys.isEmpty()) {
+            throw new GradleException(
+                "Release signing configuration in android/key.properties is missing required key(s) " +
+                "for ${taskList}: ${missingReleaseSigningKeys.join(', ')}."
+            )
+        }
+        throw new GradleException(
+            "Release keystore file specified by storeFile in android/key.properties does not exist " +
+            "for ${taskList}: ${releaseStoreFile.path}."
+        )
     }
 }
 

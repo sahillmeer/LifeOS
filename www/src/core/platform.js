@@ -95,6 +95,36 @@ export function registerBackButtonHandler(onBack, cap = globalThis.Capacitor) {
 }
 
 /**
+ * Registers a native app-resume / foreground listener via `@capacitor/app`.
+ * Falls back cleanly to a no-op cleanup in web/browser environments where
+ * `visibilitychange` and `focus` events are handled directly.
+ *
+ * @param {() => void} onResume
+ * @param {any} [cap=globalThis.Capacitor]
+ * @returns {() => void} Cleanup callback
+ */
+export function registerAppResumeHandler(onResume, cap = globalThis.Capacitor) {
+  const appPlugin = getNativePlugin('App', cap);
+  if (!appPlugin || typeof appPlugin.addListener !== 'function') {
+    return () => {};
+  }
+
+  const handle = appPlugin.addListener('appStateChange', (state) => {
+    if (state?.isActive) {
+      try {
+        onResume();
+      } catch {
+        // Never allow listener errors to disrupt app lifecycle
+      }
+    }
+  });
+
+  return () => {
+    Promise.resolve(handle).then((listener) => listener?.remove?.()).catch(() => {});
+  };
+}
+
+/**
  * Parses a CSS `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, or `rgba()` string.
  * @param {string} raw
  * @returns {{ r: number, g: number, b: number, a: number } | null}
@@ -219,7 +249,7 @@ export async function syncSystemBars(theme, optionsOrCap = {}, capArg) {
   const surfaceColor =
     options.surfaceColor ??
     resolveTopBarSurfaceColor(options.doc) ??
-    (isLight ? '#fefeff' : '#0f121b');
+    (isLight ? '#f5f3ee' : '#0a0b10');
 
   const systemBars = getNativePlugin('SystemBars', cap);
   if (systemBars && typeof systemBars.setStyle === 'function') {

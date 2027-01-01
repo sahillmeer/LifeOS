@@ -9,13 +9,16 @@ import { db } from '../core/db.js';
 import { eventBus } from '../core/event-bus.js';
 import { moduleRegistry } from '../core/registry.js';
 import { createRouter } from '../core/router.js';
-import { registerBackButtonHandler } from '../core/platform.js';
+import { registerAppResumeHandler, registerBackButtonHandler } from '../core/platform.js';
 import { clearEl, createEl } from '../shared/utils/dom.js';
 import { createIcon } from '../shared/ui/icon.js';
 import { openBottomSheet } from '../shared/ui/bottom-sheet.js';
 import { showToast } from '../shared/ui/toast.js';
 import { openBackupSheet } from './backup-sheet.js';
 import { renderModulePlaceholder } from './placeholder-view.js';
+import { openSupportSheet } from './support-sheet.js';
+import { maybeShowWhatsNew } from './whats-new-modal.js';
+import { SUPPORT_COPY } from '../core/community.js';
 import { dashboardModuleMeta } from '../modules/dashboard/index.js';
 import { tasksModuleMeta, openTaskEditorSheet } from '../modules/tasks/index.js';
 import { habitsModuleMeta, openHabitEditorSheet } from '../modules/habits/index.js';
@@ -112,19 +115,23 @@ export async function bootstrapAppShell(root) {
   /** @type {{ unmount?: () => void } | null} */
   let activeModule = null;
 
-  const titleEl = createEl('span', { className: 'top-bar__title', text: 'LifeOS' });
-  const subtitleEl = createEl('span', {
-    className: 'top-bar__subtitle',
-    text: 'Offline Private Workspace',
+  const logoEl = createEl('img', {
+    className: 'top-bar__logo',
+    src: './assets/icons/favicon.svg',
+    alt: '',
+    'aria-hidden': 'true',
+    width: '28',
+    height: '28',
   });
+  const titleEl = createEl('span', { className: 'top-bar__title', text: 'LifeOS' });
 
   const themeIconSlot = createEl('span', {}, [
-    createIcon(effectiveTheme === 'dark' ? 'sun' : 'moon', 20),
+    createIcon(effectiveTheme === 'dark' ? 'sun' : 'moon', 18),
   ]);
 
   const syncThemeIcon = (theme) => {
     clearEl(themeIconSlot);
-    themeIconSlot.append(createIcon(theme === 'dark' ? 'sun' : 'moon', 20));
+    themeIconSlot.append(createIcon(theme === 'dark' ? 'sun' : 'moon', 18));
   };
 
   const resyncSystemTheme = async () => {
@@ -143,6 +150,7 @@ export async function bootstrapAppShell(root) {
     document.addEventListener?.('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         void resyncSystemTheme();
+        eventBus.emit('app:resumed');
       }
     });
   }
@@ -184,14 +192,14 @@ export async function bootstrapAppShell(root) {
     'button',
     {
       type: 'button',
-      className: 'icon-btn',
+      className: 'icon-btn icon-btn--backup',
       'aria-label': 'Open local data backup and restore',
     },
-    [createIcon('shield', 20)]
+    [createIcon('shield', 18)]
   );
 
   const topBar = createEl('header', { className: 'top-bar' }, [
-    createEl('div', { className: 'top-bar__brand' }, [titleEl, subtitleEl]),
+    createEl('div', { className: 'top-bar__brand' }, [logoEl, titleEl]),
     createEl('div', { className: 'top-bar__actions' }, [themeBtn, backupBtn]),
   ]);
 
@@ -201,10 +209,20 @@ export async function bootstrapAppShell(root) {
     tabindex: '-1',
   });
 
-  const bottomNav = createEl('nav', {
-    className: 'bottom-nav',
-    'aria-label': 'Primary navigation',
+  const dockIndicator = createEl('span', {
+    className: 'bottom-nav__indicator',
+    'aria-hidden': 'true',
   });
+  const dockTrack = createEl('div', { className: 'bottom-nav__track' }, [dockIndicator]);
+  const bottomNav = createEl(
+    'nav',
+    {
+      className: 'bottom-nav',
+      'aria-label': 'Primary navigation',
+      style: '--dock-active-index: 0;',
+    },
+    [dockTrack]
+  );
 
   const fabBtn = createEl(
     'button',
@@ -212,8 +230,9 @@ export async function bootstrapAppShell(root) {
       type: 'button',
       className: 'fab',
       'aria-label': 'Quick actions',
+      title: 'Quick actions',
     },
-    [createIcon('plus', 20), createEl('span', { text: 'Quick' })]
+    [createIcon('plus', 20)]
   );
 
   const shell = createEl('div', { className: 'app-shell' }, [
@@ -224,6 +243,7 @@ export async function bootstrapAppShell(root) {
   ]);
 
   let navButtons = /** @type {Map<string, HTMLButtonElement>} */ (new Map());
+  let navOrder = /** @type {string[]} */ ([]);
   let moreBtn = /** @type {HTMLButtonElement | null} */ (null);
 
   const mountRoute = async (route) => {
@@ -235,11 +255,10 @@ export async function bootstrapAppShell(root) {
     }
 
     clearEl(mainEl);
-    titleEl.textContent = descriptor.title;
-    subtitleEl.textContent = descriptor.status === 'planned'
-      ? 'Module Shell'
-      : 'Offline Private Workspace';
+    titleEl.textContent = descriptor.route === '/dashboard' ? 'LifeOS' : descriptor.title;
+    fabBtn.hidden = descriptor.route === '/settings';
 
+    let activeIndex = navOrder.indexOf(descriptor.route);
     for (const [modRoute, btn] of navButtons.entries()) {
       if (modRoute === descriptor.route) {
         btn.setAttribute('aria-current', 'page');
@@ -251,10 +270,15 @@ export async function bootstrapAppShell(root) {
     if (moreBtn) {
       if (descriptor.navPlacement === 'more') {
         moreBtn.setAttribute('aria-current', 'page');
+        activeIndex = navOrder.length;
       } else {
         moreBtn.removeAttribute('aria-current');
       }
     }
+
+    if (activeIndex < 0) activeIndex = 0;
+    bottomNav.style.setProperty('--dock-active-index', String(activeIndex));
+    bottomNav.dataset.activeIndex = String(activeIndex);
 
     const mod = await descriptor.loader();
     const mounted = await mod.mount(mainEl, {
@@ -280,7 +304,7 @@ export async function bootstrapAppShell(root) {
 
   registerCoreModules(router);
 
-  // Build 4 primary bottom nav tabs + "More" hub button
+  // Build 4 primary bottom nav tabs (Home · Tasks · Habits · Goals) + "More" hub button
   for (const mod of moduleRegistry.getPrimaryNav()) {
     const btn = createEl(
       'button',
@@ -295,7 +319,8 @@ export async function bootstrapAppShell(root) {
       ]
     );
     navButtons.set(mod.route, btn);
-    bottomNav.append(btn);
+    navOrder.push(mod.route);
+    dockTrack.append(btn);
   }
 
   moreBtn = createEl(
@@ -310,7 +335,38 @@ export async function bootstrapAppShell(root) {
       createEl('span', { className: 'bottom-nav__label', text: 'More' }),
     ]
   );
-  bottomNav.append(moreBtn);
+  dockTrack.append(moreBtn);
+
+  // Keep floating dock & FAB tucked away while a text input opens the Android soft keyboard
+  if (typeof document !== 'undefined') {
+    const isTextInput = (el) => {
+      if (!el || typeof el.tagName !== 'string') return false;
+      const tag = el.tagName.toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag !== 'INPUT') return false;
+      const type = String(el.getAttribute?.('type') || el.type || 'text').toLowerCase();
+      return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color'].includes(type);
+    };
+    let keyboardTimer = null;
+    document.addEventListener?.('focusin', (event) => {
+      if (isTextInput(event?.target)) {
+        if (keyboardTimer) {
+          clearTimeout(keyboardTimer);
+          keyboardTimer = null;
+        }
+        document.documentElement.dataset.keyboardOpen = 'true';
+      }
+    });
+    document.addEventListener?.('focusout', () => {
+      if (keyboardTimer) clearTimeout(keyboardTimer);
+      keyboardTimer = setTimeout(() => {
+        keyboardTimer = null;
+        if (!isTextInput(document.activeElement)) {
+          delete document.documentElement.dataset.keyboardOpen;
+        }
+      }, 80);
+    });
+  }
 
   fabBtn.addEventListener('click', () => {
     const current = router.getCurrentRoute();
@@ -347,10 +403,22 @@ export async function bootstrapAppShell(root) {
   });
 
   registerBackButtonHandler(() => router.handleBack());
+  registerAppResumeHandler(() => {
+    void resyncSystemTheme();
+    eventBus.emit('app:resumed');
+  });
 
   clearEl(root);
   root.append(shell);
   await router.start();
+
+  // Show What's New once per release after initial render without interrupting active UI.
+  setTimeout(() => {
+    void maybeShowWhatsNew({
+      dbClient: db,
+      pushBackInterceptor: router.pushBackInterceptor,
+    });
+  }, 350);
 }
 
 /**
@@ -361,6 +429,15 @@ export async function bootstrapAppShell(root) {
 function openMoreSheet(router, openBackup) {
   const list = createEl('div', { className: 'stack-xs' });
   let sheetControl = { close: () => {} };
+
+  const badgeClassByModule = {
+    study: 'icon-badge icon-badge--study',
+    notes: 'icon-badge icon-badge--note',
+    analytics: 'icon-badge icon-badge--analytics',
+    goals: 'icon-badge icon-badge--goal',
+    habits: 'icon-badge icon-badge--habit',
+    tasks: 'icon-badge icon-badge--task',
+  };
 
   for (const mod of moduleRegistry.getMoreModules()) {
     list.append(
@@ -376,7 +453,9 @@ function openMoreSheet(router, openBackup) {
         },
         [
           createEl('div', { className: 'row-center' }, [
-            createEl('div', { className: 'icon-badge' }, [createIcon(mod.icon, 20)]),
+            createEl('div', { className: badgeClassByModule[mod.id] || 'icon-badge' }, [
+              createIcon(mod.icon, 20),
+            ]),
             createEl('div', { className: 'stack-xs' }, [
               createEl('span', { className: 't-body', text: mod.title }),
               createEl('span', { className: 't-micro', text: mod.description }),
@@ -410,6 +489,32 @@ function openMoreSheet(router, openBackup) {
             createEl('span', {
               className: 't-micro',
               text: 'Export or restore private JSON snapshots',
+            }),
+          ]),
+        ]),
+        createIcon('chevronRight', 18),
+      ]
+    ),
+    createEl(
+      'button',
+      {
+        type: 'button',
+        className: 'list-row',
+        onClick: () => {
+          sheetControl.close();
+          openSupportSheet({ pushBackInterceptor: router.pushBackInterceptor });
+        },
+      },
+      [
+        createEl('div', { className: 'row-center' }, [
+          createEl('div', { className: 'icon-badge icon-badge--telegram' }, [
+            createIcon('telegram', 20),
+          ]),
+          createEl('div', { className: 'stack-xs' }, [
+            createEl('span', { className: 't-body', text: SUPPORT_COPY.sectionTitle }),
+            createEl('span', {
+              className: 't-micro',
+              text: SUPPORT_COPY.telegramLabel,
             }),
           ]),
         ]),
@@ -452,7 +557,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge' }, [createIcon('checkSquare', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--task' }, [createIcon('checkSquare', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: 'New Task' }),
             createEl('span', { className: 't-micro', text: 'Add due date, priority, and tag' }),
@@ -477,7 +582,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge icon-badge--cyan' }, [createIcon('repeat', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--habit' }, [createIcon('repeat', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: 'New Habit' }),
             createEl('span', { className: 't-micro', text: 'Daily or weekday schedule' }),
@@ -504,7 +609,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge icon-badge--warning' }, [createIcon('bookOpen', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--study' }, [createIcon('bookOpen', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: 'Log Study Session' }),
             createEl('span', { className: 't-micro', text: 'Record subject, duration, and notes' }),
@@ -529,7 +634,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge' }, [createIcon('target', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--goal' }, [createIcon('target', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: 'New Goal' }),
             createEl('span', { className: 't-micro', text: 'Track milestones or % progress' }),
@@ -555,7 +660,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge icon-badge--cyan' }, [createIcon('fileText', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--note' }, [createIcon('fileText', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: 'New Note' }),
             createEl('span', { className: 't-micro', text: 'Write an offline formatted note' }),
@@ -584,7 +689,7 @@ function openQuickActionSheet(router, openBackup) {
       },
       [
         createEl('div', { className: 'row-center' }, [
-          createEl('div', { className: 'icon-badge icon-badge--warning' }, [createIcon('calendar', 20)]),
+          createEl('div', { className: 'icon-badge icon-badge--note' }, [createIcon('calendar', 20)]),
           createEl('div', { className: 'stack-xs' }, [
             createEl('span', { className: 't-body', text: "Today's Journal" }),
             createEl('span', { className: 't-micro', text: 'Reflect on today locally' }),

@@ -15,9 +15,10 @@ import { createIcon } from './icon.js';
  * @param {string} options.title
  * @param {Node | Node[]} options.content
  * @param {(handler: () => boolean) => () => void} [options.pushBackInterceptor]
+ * @param {() => void} [options.onClose]
  * @returns {{ close: () => void }}
  */
-export function openBottomSheet({ title, content, pushBackInterceptor }) {
+export function openBottomSheet({ title, content, pushBackInterceptor, onClose }) {
   const previousFocus = /** @type {HTMLElement | null} */ (document.activeElement);
   const titleId = `sheet_title_${Date.now()}`;
 
@@ -55,7 +56,27 @@ export function openBottomSheet({ title, content, pushBackInterceptor }) {
   const backdrop = createEl('div', { className: 'sheet-backdrop' }, [sheet]);
 
   let closed = false;
+  let scrollTimer = null;
   let releaseBackInterceptor = () => {};
+
+  function isEditableElement(el) {
+    if (!el || !sheet.contains(el)) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  function keepActiveFieldVisible() {
+    if (closed) return;
+    const active = document.activeElement;
+    if (!isEditableElement(active)) return;
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null;
+      if (!closed && isEditableElement(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: 'nearest' });
+      }
+    }, 120);
+  }
 
   function handleKeydown(event) {
     if (event.key === 'Escape') {
@@ -67,9 +88,18 @@ export function openBottomSheet({ title, content, pushBackInterceptor }) {
   function close() {
     if (closed) return;
     closed = true;
+    if (scrollTimer) {
+      clearTimeout(scrollTimer);
+      scrollTimer = null;
+    }
     releaseBackInterceptor();
     document.removeEventListener('keydown', handleKeydown);
+    sheet.removeEventListener('focusin', keepActiveFieldVisible);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', keepActiveFieldVisible);
+    }
     backdrop.classList.remove('is-open');
+    onClose?.();
 
     setTimeout(() => {
       backdrop.remove();
@@ -85,6 +115,10 @@ export function openBottomSheet({ title, content, pushBackInterceptor }) {
       close();
     }
   });
+  sheet.addEventListener('focusin', keepActiveFieldVisible);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', keepActiveFieldVisible);
+  }
   document.addEventListener('keydown', handleKeydown);
 
   if (typeof pushBackInterceptor === 'function') {

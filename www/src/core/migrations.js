@@ -7,7 +7,7 @@
  */
 
 export const DB_NAME = 'lifeos_db';
-export const DB_VERSION = 4;
+export const DB_VERSION = 6;
 
 /**
  * Canonical list of IndexedDB object stores included in local backups.
@@ -24,6 +24,8 @@ export const STORE_NAMES = Object.freeze([
   'goals',
   'goal_milestones',
   'notes',
+  'daily_plans',
+  'goal_links',
 ]);
 
 /**
@@ -127,6 +129,21 @@ export const MIGRATIONS = {
       if (!notes.indexNames?.contains('pinned')) {
         notes.createIndex('pinned', 'pinned', { unique: false });
       }
+    }
+  },
+  5({ db }) {
+    if (!db.objectStoreNames.contains('daily_plans')) {
+      const plans = db.createObjectStore('daily_plans', { keyPath: 'id' });
+      plans.createIndex('date', 'date', { unique: true });
+      plans.createIndex('updatedAt', 'updatedAt', { unique: false });
+    }
+  },
+  6({ db }) {
+    if (!db.objectStoreNames.contains('goal_links')) {
+      const links = db.createObjectStore('goal_links', { keyPath: 'id' });
+      links.createIndex('goalId', 'goalId', { unique: false });
+      links.createIndex('item_ref', ['itemType', 'itemId'], { unique: false });
+      links.createIndex('goal_item', ['goalId', 'itemType', 'itemId'], { unique: true });
     }
   },
 };

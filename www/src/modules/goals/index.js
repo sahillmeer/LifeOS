@@ -13,7 +13,7 @@ export const goalsModuleMeta = {
   title: 'Goals',
   navLabel: 'Goals',
   icon: 'target',
-  navPlacement: 'more',
+  navPlacement: 'primary',
   status: 'ready',
   description: 'Milestones and long-term progress',
 };
